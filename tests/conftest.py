@@ -44,7 +44,13 @@ def images(tmp_path):
 def package_logger():
     """The ``smartrodent`` logger; it and the third-party loggers that entry points
     configure are restored afterwards, as is Python's warnings capture."""
-    names = ("smartrodent", "lightning.pytorch", "lightning.fabric", "py.warnings")
+    names = (
+        "smartrodent",
+        "lightning.pytorch",
+        "lightning.fabric",
+        "pytorch_lightning",
+        "py.warnings",
+    )
     saved = {
         name: (
             list(logging.getLogger(name).handlers),

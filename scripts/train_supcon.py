@@ -3,6 +3,8 @@
 import argparse
 from pathlib import Path
 
+import torch
+
 from smartrodent.logging_setup import log_training_run
 from smartrodent.stage_configurations import SupConConfiguration
 from smartrodent.stages import SUPCON
@@ -21,6 +23,7 @@ def _parse_args() -> argparse.Namespace:
 
 def main() -> None:
     """Run a study for configurations with a tuning section, else the single run."""
+    torch.set_float32_matmul_precision("high")
     config = _parse_args().config
     if is_study_configuration(config):
         study = StageStudy.from_yaml(SUPCON, config)

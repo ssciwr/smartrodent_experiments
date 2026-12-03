@@ -11,7 +11,13 @@ from pydantic.dataclasses import dataclass
 # Loggers that do not live under the ``smartrodent`` package but whose output belongs
 # in the same console and log file: Lightning's loggers (which keep a private handler
 # and do not propagate) and the one that Python warnings are redirected to.
-_THIRD_PARTY_LOGGERS = ("lightning.pytorch", "lightning.fabric", "py.warnings")
+# MLflow also imports ``pytorch_lightning``, which can take over rank-zero logging.
+_THIRD_PARTY_LOGGERS = (
+    "lightning.pytorch",
+    "lightning.fabric",
+    "pytorch_lightning",
+    "py.warnings",
+)
 
 
 @dataclass(frozen=True, kw_only=True, config=ConfigDict(extra="forbid"))

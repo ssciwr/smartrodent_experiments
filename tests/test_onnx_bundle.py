@@ -226,7 +226,7 @@ def test_manifest_matches_the_graph_and_dynamic_axes_become_null(
         "shape": [None, len(CLASS_NAMES)],
         "score_semantics": "probabilities",
     }
-    assert manifest["calibration"] == {"method": "none"}
+    assert "calibration" not in manifest
     (opset,) = onnx.load(str(bundle / "model.onnx")).opset_import
     assert opset.domain in ("", "ai.onnx")
     assert manifest["opsets"] == {"ai.onnx": opset.version}

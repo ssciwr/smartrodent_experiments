@@ -127,7 +127,6 @@ class OnnxBundleExporter:
             **self._graph_description(model),
             "classes": order_classes(self._names(model), self.taxonomy),
             "preprocessing": self._preprocessing(files["config"]),
-            "calibration": {"method": "none"},
         }
 
     def _write(self, files: Mapping[str, Path], manifest: Mapping) -> None:

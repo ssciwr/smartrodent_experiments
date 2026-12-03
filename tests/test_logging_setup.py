@@ -3,6 +3,7 @@
 import logging
 import re
 import warnings
+from io import StringIO
 
 import pytest
 from classifier_task_test_support import (
@@ -16,7 +17,12 @@ from classifier_task_test_support import (
 from hypothesis import given
 from hypothesis import strategies as st
 
-THIRD_PARTY = ("lightning.pytorch", "lightning.fabric", "py.warnings")
+THIRD_PARTY = (
+    "lightning.pytorch",
+    "lightning.fabric",
+    "pytorch_lightning",
+    "py.warnings",
+)
 
 
 @pytest.fixture(autouse=True)
@@ -27,9 +33,11 @@ def lightning_like_logging(package_logger):
     """
     # Lightning installs its own stderr handler and stops propagation when it is
     # imported without root handlers, which is the situation of a script.
-    for name in ("lightning.pytorch", "lightning.fabric"):
-        logging.getLogger(name).handlers = [logging.StreamHandler()]
-        logging.getLogger(name).propagate = False
+    for name in ("lightning.pytorch", "lightning.fabric", "pytorch_lightning"):
+        logger = logging.getLogger(name)
+        logger.setLevel(logging.INFO)
+        logger.handlers = [logging.StreamHandler(StringIO())]
+        logger.propagate = False
 
 
 def _setup(tmp_path, suppress=()):
@@ -49,21 +57,24 @@ def _flush() -> None:
             handler.flush()
 
 
+@pytest.mark.parametrize(
+    "logger_name", ["smartrodent.test", "pytorch_lightning.utilities.rank_zero"]
+)
 def test_suppressed_message_is_absent_from_console_and_present_in_the_file(
-    tmp_path, capsys
+    tmp_path, capsys, logger_name
 ):
     """The filter belongs to the console handler only."""
     log_file = _setup(tmp_path, [r"noisy \d+"])
-    logger = logging.getLogger("smartrodent.test")
+    logger = logging.getLogger(logger_name)
     logger.info("noisy 42")
     logger.info("useful message")
     _flush()
 
     console = capsys.readouterr().err
     assert "noisy 42" not in console
-    assert "useful message" in console
+    assert console.count("useful message") == 1
     text = log_file.read_text()
-    assert "noisy 42" in text and "useful message" in text
+    assert text.count("noisy 42") == text.count("useful message") == 1
 
 
 def test_count_line_reports_the_number_of_patterns_on_console_and_in_the_file(

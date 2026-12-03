@@ -1531,8 +1531,7 @@ bundle holds:
 - `config.yaml`: the manifest, with `schema_version: 1`, `role: classifier`,
   `info` (registered model name and version), `model_file`, `opsets`, the single
   `input` and `output` (name, dtype, shape; the output adds
-  `score_semantics: probabilities`), `classes`, `preprocessing`, and
-  `calibration: {method: none}`.
+  `score_semantics: probabilities`), `classes` and `preprocessing`.
   The `preprocessing` list describes the run's validation transform (built from
   the logged `transforms` settings) as ordered torchvision v2 steps with their
   constructor arguments.
