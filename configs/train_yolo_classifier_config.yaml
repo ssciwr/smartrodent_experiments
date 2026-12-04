@@ -13,7 +13,7 @@ train_kwargs: # YOLO.train; `project` and `optimizer` are required
   batch: 36
   nbs: 36 # equal to batch: no gradient accumulation, weight_decay applied as given
   device: 0
-  workers: 15
+  workers: 20
   seed: 42
   optimizer: AdamW
   lr0: 0.0005
@@ -23,7 +23,7 @@ train_kwargs: # YOLO.train; `project` and `optimizer` are required
   patience: 10
   warmup_epochs: 0.0
   dropout: 0.0
-  cls_pw: 0.0
+  cls_pw: 0.5
   project: projects/smartrodent_experiments/training/yolo_classify # relative to the working directory (repo root under DVC); also the DVC output
   name: full_data_classifier_xl_448_supcon_equivalent
   exist_ok: true
