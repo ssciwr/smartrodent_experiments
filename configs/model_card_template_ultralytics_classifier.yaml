@@ -1,0 +1,24 @@
+# Model card of an Ultralytics classifier bundle (scripts/export_ultralytics_bundle.py).
+# The exporter fills model, classes, validation, and provenance. Every other field is
+# authored: edit it for the model at hand.
+model:
+  name: null
+  version: null
+  base_model: null
+  task: null
+intended_use: >-
+  Classification of crops of camera-trap images into the classes listed below.
+limitations: >-
+  Performance on other species, camera setups, and environments has not been established. The model always distributes probability over the listed classes. Validation metrics describe only the split used during training, which also selected the checkpoint.
+out_of_scope:
+  - Species or objects that are not in the class list.
+  - Identifying or tracking individual animals.
+  - Safety or pest-control decisions without verification by a person.
+license: agpl-3.0
+classes: {}
+validation:
+  status: null
+  metrics: {}
+provenance:
+  checkpoint: null
+  checkpoint_sha256: null
