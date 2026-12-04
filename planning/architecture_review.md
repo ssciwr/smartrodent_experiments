@@ -2,7 +2,8 @@
 
 **Warning: do not run `dvc repro` on reconcile or anything downstream of it before reading B0.**
 
-Branch `supcon-modifications`, HEAD `9346c8e`. No code was changed. The test suite was not run.
+Branch `supcon-modifications`, written at `9346c8e`, updated for `e9dbb84` (Ultralytics exporter
+committed). No code was changed. The test suite was not run.
 Evidence: full reading of `src/` and `scripts/`, an AST import scan, a structural scan of `tests/`,
 and throwaway probes on temporary data (nothing under `datasets/` was touched).
 
@@ -12,9 +13,9 @@ Line references are `file:line`; unless a path is given, files are in `src/smart
 
 | Target item | Situation here |
 | --- | --- |
-| One entry point (main and api) | There are 15 scripts and no `main` module. The only "API" is the library as used from Python. |
+| One entry point (main and api) | There are 16 scripts and no `main` module. The only "API" is the library as used from Python. |
 | Layer contracts | No `import-linter` configuration exists. |
-| Persisted module paths | A pickled registered classifier stores `smartrodent.classifier_task.ClassifierTask`, `components.ComponentSpec`, `encoders.FreezePolicy`, `experiment_results.Objective` and `metrics.ValidationMetrics` (verified by pickling a task). With a scheduler it also stores `training_optimization.SchedulerPhase`; YOLO encoders, including published SupCon encoders, store `yolo_encoder.YoloEncoder` and `yolo_encoder._PooledFeatures`. Config and checkpoint names such as `YoloEncoder`, `SpeciesNetDetector` and `OllamaBackend` are looked up in their module's namespace. Moving these modules breaks old pickled models, and shim modules are forbidden. **Decided (D7): break them.** Stems become sub-packages (P11). **Decided (D13):** no model is pickled any more (U7). Registry versions point at the run's Lightning checkpoint and ONNX file. Lightning checkpoints store plain-data hyperparameters and bare class names only. |
+| Persisted module paths | A pickled registered classifier stores `smartrodent.classifier_task.ClassifierTask`, `components.ComponentSpec`, `encoders.FreezePolicy`, `experiment_results.Objective` and `metrics.ValidationMetrics` (verified by pickling a task). With a scheduler it also stores `training_optimization.SchedulerPhase`; YOLO encoders, including published SupCon encoders, store `yolo_encoder.YoloEncoder` and `yolo_encoder._PooledFeatures`. Config and checkpoint names such as `YoloEncoder`, `SpeciesNetDetector` and `OllamaBackend` are looked up in their module's namespace. Moving these modules breaks old pickled models, and shim modules are forbidden. **Decided (D7): break them.** Stems become sub-packages (P11). **Decided (D13):** after TR2 (which absorbs U7) no model is pickled; until then `experiment_support.py:170-174` still pickles one. Registry versions will point at the run's Lightning checkpoint and ONNX file. Lightning checkpoints store plain-data hyperparameters and the encoder name as configured: bare in every current config, but `module:attr` is allowed, and a `smartrodent.<module>:<class>` name would stop resolving when modules move. |
 
 ## 1. Layer mapping
 
@@ -26,12 +27,12 @@ Each stem becomes a sub-package of `smartrodent` in P11 (D7). The layout is in 6
 | stem **acquisition** | `inaturalist`, `lila`, `http_session` | Network in, per-species record trees out. Only user of `http_session`. |
 | stem **curation** | `vlm_filter`, `dataset_splitting`, plus the logic now in the materialize, reconcile, filter, split and downsample scripts | Record tree in, record tree out. They change together when the records convention changes. |
 | stem **cropping** | `yolo_dataset_creation` | Depends on SpeciesNet; turns record trees into image datasets. |
-| stem **training** | new `method` (`TrainingMethod` base) and one sub-package per framework | Training framework is an extension point (D14). A new framework (e.g. Keras) is a new sibling sub-package; no existing code changes. Frameworks never import each other. |
-| ↳ framework **training.lightning** | `classifier_task`, `classifier_training`, `classifier_champions`, `supcon_task`, `supcon_training`, `stages`, `stage_configurations`, `stage_experiment`, `stage_runner`, `experiment_results`, `experiment_support`, `hyperparameter_search`, `search_space`, `training_studies`, `two_stage_training`, `training_optimization`, `metrics`, `datasets`, `encoders`, `yolo_encoder`, `onnx_export` | One experiment flow. The two-stage pipeline composes SupCon and classifier, so they stay in one framework. |
+| stem **training** | new `types`, `study`, `mlops` and `pipelines` (D15), and one sub-package per framework | Training framework is an extension point (D14). A new framework (e.g. Keras) is a new sibling sub-package; no existing code changes. Frameworks never import each other. Hyperparameter studies and MLOps are framework-independent blocks, composed with a framework in `pipelines` (D16). |
+| ↳ framework **training.lightning** | `classifier_task`, `classifier_training`, `classifier_champions`, `supcon_task`, `supcon_training`, `stages`, `stage_configurations`, `stage_experiment`, `stage_runner`, `experiment_results`, `experiment_support`, `hyperparameter_search`, `search_space`, `training_studies`, `two_stage_training`, `training_optimization`, `metrics`, `datasets`, `encoders`, `yolo_encoder`, `onnx_export` | Today one experiment flow. TR1 and TR2 move `experiment_results` to `types`; `hyperparameter_search`, `search_space` and `training_studies` to `study`; `experiment_support` and `classifier_champions` to `mlops`; `two_stage_training` to `pipelines`. What stays is training itself: tasks, runner, data, encoders, ONNX conversion. |
 | ↳ framework **training.ultralytics** | `yolo_training` | Ultralytics owns the loop and shares no code with lightning. |
-| stem **bundle** | `onnx_bundle`, `ultralytics_bundle` (uncommitted) | Delivers to `sentinel-rat-ml-pipeline`; reads published files, trains nothing. |
+| stem **bundle** | `onnx_bundle`, `ultralytics_bundle` | Delivers to `sentinel-rat-ml-pipeline`; reads published files, trains nothing. |
 | stem **evaluation** | `eval` | Used from Python only; imports nothing but settings types. |
-| **core** | `training_validation` (to be renamed `settings`, see 9.1), `config_loading`, `components`, `logging_setup`, `transforms`, `model_card`, `output_paths`, `base`, new `records` | Used, or about to be used, by more than one stem. `model_card` is needed by the Ultralytics exporter; `output_paths` by P7. |
+| **core** | package `config`: `config_loading`, `training_validation` (to be renamed `settings`, see 9.1), `components` and the output-path checks of `output_paths`; beside it `logging_setup`, `transforms`, `model_card`, `output_paths`, `base`, new `records` | Used, or about to be used, by more than one stem. `config` holds all generic configuration loading and validation (5.1). `model_card` is needed by the Ultralytics exporter; `output_paths` by P7. |
 
 **Result: with this mapping there is no import between sibling stems today.** What breaks the
 target is the package root, logic sitting in the entry layer, and file-level contracts that
@@ -41,7 +42,7 @@ imports do not show.
 
 ### 2.1 Import graph
 
-This is the state before any phase, plus the uncommitted Ultralytics exporter. The target shape is
+This is the state before any phase, including the Ultralytics exporter. The target shape is
 in section 5. Thick labelled arrows (`==>`) break the target. Dashed arrows are couplings that are not imports.
 
 ```mermaid
@@ -62,7 +63,7 @@ flowchart LR
     s_ytr[train_yolo]
     s_ytu[tune_yolo]
     s_exp["export_onnx_bundle (parses config)"]
-    s_uexp["export_ultralytics_bundle (parses config, uncommitted)"]
+    s_uexp["export_ultralytics_bundle (parses config)"]
   end
 
   pkg["smartrodent/__init__"]
@@ -107,7 +108,7 @@ flowchart LR
   end
   subgraph bun[bundle]
     onnx_bundle
-    ultralytics_bundle["ultralytics_bundle (uncommitted)"]
+    ultralytics_bundle
   end
   subgraph ev[evaluation]
     eval
@@ -256,10 +257,10 @@ with the hierarchy is the undeclared contract (S5) and the unused protocol famil
 | --- | --- | --- | --- | --- |
 | **S1** | High | `__init__.py:3-4`; `scripts/train_yolo.py:7`, `tune_yolo.py:7`, `filter_data_vlm.py:11` | One-way dependencies; no pass-through wrappers | The package root sits under every module and imports two stems. `import smartrodent.lila` or `.dataset_splitting` loads torch, ultralytics, ollama and mlflow (about 3.6 s), and **fails without the `experiments` extra** (reproduced: `No module named 'mlflow'`). The README documents the extra as required instead. |
 | **S2** | High | `scripts/materialize_filtered_data.py:30-121`; `reconcile_filtered_data.py:30-161`; `downsample_dataset.py:17-33`; `filter_data_vlm.py:24-77`; `split_dataset.py:14-102`; `sample_training_dataset.py:58-86`; `train_classifier.py:20-32` and `train_supcon.py:28-38` | Entry → feature; SRP; DRY | Pipeline logic lives in the entry layer. The records convention (`<species>/records.csv`, `image_path` relative to the shared root) is reimplemented there and in `inaturalist.py:460-466`, `lila.py:355-358`, `yolo_dataset_creation.py:92-130`, with different discovery (`iterdir` or glob, sorted or not), strictness of `resolve`, and config-snapshot policy. A change to the convention is a many-file edit. |
-| **S3** | High | `materialize_filtered_data.py:30-35`; `reconcile_filtered_data.py:79-89`; `filter_data_vlm.py:24-33`; `split_dataset.py:75-80`; `sample_training_dataset.py:58-61`; `downsample_dataset.py:17-20`; `export_onnx_bundle.py:16-17` | Validate at entry; no silent defaults | Six scripts index raw YAML, while the library parses with `extra="forbid"`; the export script passes it unchecked to a constructor (unknown or missing keys raise `TypeError`, value types are not checked). In the six, a missing key surfaces as `KeyError`, partly after output was created. A misspelled optional key is ignored: `species` misspelled sends every species to the filter; `deciding_column_name_start` and `rng_seed` fall back silently. |
+| **S3** | High | `materialize_filtered_data.py:30-35`; `reconcile_filtered_data.py:79-89`; `filter_data_vlm.py:24-33`; `split_dataset.py:75-80`; `sample_training_dataset.py:58-61`; `downsample_dataset.py:17-20`; `export_onnx_bundle.py:16-17`; `export_ultralytics_bundle.py:15-16` | Validate at entry; no silent defaults | Six scripts index raw YAML, while the library parses with `extra="forbid"`; the two export scripts pass it unchecked to a constructor (unknown or missing keys raise `TypeError`, value types are not checked). In the six, a missing key surfaces as `KeyError`, partly after output was created. A misspelled optional key is ignored: `species` misspelled sends every species to the filter; `deciding_column_name_start` and `rng_seed` fall back silently. |
 | **S4** | Medium | `stage_configurations.py:13, 22, 23` (used at `:110`, `:200-203`, `:233`) | DIP; one-way dependencies inside the stem | The settings module imports the runner and both tasks. Parsing a config pulls in the execution code, and a runner or task change edits configuration. It imports 15 internal modules. |
 | **S5** | Medium | `stage_configurations.py:55-158`; `training_studies.py:92-95, 168, 211-217`; `two_stage_training.py:339, 358, 545-547`; `stages.py:15-35` | LSP; OCP | Callers use `.objective` and `.encoder` of a `StageConfiguration`, which declares neither. Only `ClassifierExperiment` accepts `encoder_provenance`, so the study branches on whether the mapping is empty. A SupCon study given provenance would fail every trial: the `TypeError` is caught as an invalid sampled configuration (`training_studies.py:198-204`), so the signature mismatch surfaces only as "no completed trial". A third stage needs edits in the study and the pipeline. `stages.py` adds two module-level values. |
-| **S6** | Medium | `onnx_bundle.py:31, 178-182, 244-249`; `experiment_support.py:101-110`; `model_card.py:128-129`; `output_paths.py:30-68` | DRY; explicit contracts | The bundle stem depends on training output through literal names (`best_model/`, `best.onnx`, `best.model_card.md`, `config.yaml`, `transforms.image_size`). `RunArtifacts` owns the names, but two other modules restate them. A rename passes training and fails at export. |
+| **S6** | Medium | `onnx_bundle.py:31, 310-314, 333-338`; `experiment_support.py:101-110`; `model_card.py:128-129`; `output_paths.py:30-68` | DRY; explicit contracts | The bundle stem depends on training output through literal names (`best_model/`, `best.onnx`, `best.model_card.md`, `config.yaml`, `transforms.image_size`). `RunArtifacts` owns the names, but two other modules restate them. A rename passes training and fails at export. |
 | **S7** | Low | five scripts → `logging_setup` | No skipped layers | Strictly an entry → core edge. A feature wrapper would be a pass-through, so keep it (section 7). |
 | **S8** | Low | `encoders.py:11, 167` | No private-name imports | Imports torch's `_BatchNorm`. No internal private imports exist. |
 | **S9** | Low | `base.py:14-67` | YAGNI; ISP | Nothing is typed against `Configurable`, `Filterable` or `DatasetLoader`; only implementers and `tests/test_base.py` use them. |
@@ -323,7 +324,7 @@ Good: no test module imports another test module, and no test imports a private 
 | V8 | SupCon encoder: `two_stage_training.py:357-360` builds it for preflight, `:403-406` builds it again for a single run | Experiment construction | For a single run preflight against the experiment's encoder. Studies keep their candidate builds. |
 | V9 | Classifier section: `two_stage_training.py:221-223` with a placeholder, `:538-541` with the real checkpoint | `TwoStagePlan` | Check search tags (`:240`) once. Keep the re-parse: the input differs. |
 | V10 | Same YAML read twice: `filter_data_vlm.py:24` + `vlm_filter.py:161`; `split_dataset.py:75` + `dataset_splitting.py:100`; `sample_training_dataset.py:58` + `dataset_splitting.py:318`; `training_studies.py:44` + `:109` or `stage_configurations.py:152` | Where the document is loaded | Load once, pass the mapping. |
-| V11 | Mapping check: `training_studies.py:69-70`, `search_space.py:189-190` | Public entry | Keep both: `StageStudy` and `SearchSpace.from_document` are each public, and `test_stage_study.py:154-158` requires the first. |
+| V11 | Mapping check: `training_studies.py:69-70`, `search_space.py:189-190` | Public entry | Keep both: `StageStudy` (`Study` after TR1) and `SearchSpace.from_document` are each public, and `test_stage_study.py:154-158` requires the first. |
 | V12 | `class_names`, `batch_size`, paths, detector: `yolo_dataset_creation.py:604-623`, again by `validate_call` at `:453-463` | `DatasetCreationPlan` | Drop `validate_call` on the creator. Direct Python callers then lose these errors (decision D3). |
 | V13 | iNaturalist `records.csv` parsed to prove readability (`inaturalist.py:412-415`) and parsed again (`:442-444`) | `download_images` | Check existence only, as `lila.py:155` does. A broken cache is then reported one phase later. |
 | V14 | Materialized images are associated twice: `reconcile_filtered_data.py:37-40` and `:42-50` | First check | Replace the second comparison with an explicit column check that keeps the `KeyError` (changes B3, so fix track). |
@@ -336,106 +337,218 @@ Deliberately kept:
   `training_studies.py:219-232`) overlap but cover different scopes and protect data. Recommend keeping.
 - Study storage preflight and run (`hyperparameter_search.py:288-301`, `:316, 371-374`): external state that can change in between.
 - `dataset_splitting.py` splitter and sampler checks, and `load_split_records`: separate processes reading files from disk.
-- Trial results: `StudyObjective.validate` (`hyperparameter_search.py:139-161`, called at `:441`) and `Objective.select_best` (`experiment_results.py:50-61`) compare the same fields. The first fails a new trial at once, the second covers resumed ones.
+- Trial results: `StudyObjective.validate` (`hyperparameter_search.py:139-161`, called at `:441`) and `Objective.select_best` (`experiment_results.py:50-61`) compare the same fields. The first fails a new trial at once, the second covers resumed ones. TR1
+  keeps both checks but runs them through one `Objective.check` (L2).
 - Exhaustive `else: raise` branches (`yolo_training.py:422-427`, `classifier_task.py:158-159`), as `AGENTS.md` asks.
 - Per-call model output checks: `vlm_filter.py:222-223, 241-261`, `yolo_dataset_creation.py:251-255`, `hyperparameter_search.py:441`.
 
 ## 5. Target structure
 
-Diagrams in this section show the state after all phases, with D1-D14 applied. Names of new
+Diagrams in this section show the state after all phases, with D1-D17 applied. Names of new
 classes and modules are placeholders until their phase fixes them.
 
 ### 5.1 Packages and layers
 
 ```mermaid
+%%{init: {"flowchart": {"rankSpacing": 90}}}%%
 flowchart TB
   main["smartrodent.cli<br/>click commands"]
   notebooks([notebooks / Python callers])
+
   subgraph stems["feature stems: no imports between them"]
-    acquisition
-    curation
-    cropping
+    tree_stems["acquisition<br/>curation<br/>cropping"]
     subgraph training["training: framework extension point"]
-      method["method<br/>TrainingMethod, TrainingOutcome"]
+      pipelines["pipelines<br/>single and two-stage runs"]
       t_lightning["lightning"]
+      study["study<br/>Optuna, any framework"]
+      mlops["mlops<br/>tracking, registry, cards"]
       t_ultralytics["ultralytics"]
-      t_keras["keras (example of a later framework)"]:::future
+      t_keras["keras (later framework)"]:::future
+      types["types<br/>TrainingResult, Objective"]
+      pipelines --> t_lightning & study & mlops
+      t_lightning & study & mlops --> types
+      t_keras -.-> types
     end
     bundle
     evaluation
   end
-  subgraph core
-    components
-    settings["settings (was training_validation)"]
-    config_loading
+
+  subgraph core["core"]
     records
+    shared["shared by training and bundle:<br/>transforms<br/>model_card<br/>output_paths"]
     logging_setup
-    transforms
-    model_card
-    output_paths
+    cfg["core.config:<br/>loading, settings (was training_validation),<br/>components, output_checks"]
+    records & shared & logging_setup --> cfg
   end
-  main --> acquisition & curation & cropping & training & bundle
+
+  main --> tree_stems & pipelines & t_ultralytics & bundle
   main --> logging_setup
   notebooks --> evaluation
-  t_lightning & t_ultralytics --> method
-  t_keras -.-> method
-  acquisition & curation & cropping --> records
-  acquisition & curation & cropping & t_lightning & t_ultralytics --> config_loading
-  acquisition & curation & cropping & t_lightning --> components
-  acquisition & curation & cropping & t_lightning & t_ultralytics & evaluation --> settings
-  t_lightning & bundle --> transforms & model_card & output_paths
-  t_lightning --> logging_setup
+  tree_stems --> records & cfg
+  pipelines --> cfg & logging_setup
+  t_lightning --> cfg & shared
+  study --> cfg
+  mlops --> cfg & shared
+  t_ultralytics -->|"loading, settings"| cfg
+  bundle --> shared
+  evaluation -->|settings| cfg
+  %% invisible link only keeps core below the whole training block
+  types ~~~ records
   classDef future stroke-dasharray: 5 5
 ```
 
+acquisition, curation and cropping are three separate stems; they share a box because they use
+the same core modules. An arrow into a box that lists several modules means all of them, unless
+the arrow is labelled. The same in table form:
+
+| Importer | Core modules |
+| --- | --- |
+| `cli` | `logging_setup` |
+| acquisition, curation, cropping | `records`, `core.config` |
+| `training.pipelines` | `core.config`, `logging_setup` |
+| `training.lightning` | `core.config`, `transforms`, `output_paths` (TR2 moves card writing to `mlops`) |
+| `training.study` | `core.config` |
+| `training.mlops` | `core.config`, `model_card`, `output_paths` |
+| `training.ultralytics` | `core.config` (`loading`, `settings`) |
+| bundle | `transforms`, `model_card`, `output_paths` |
+| evaluation | `core.config` (`settings`) |
+| the rest of core | `core.config` |
+
 Arrows point downwards only. Core imports no stem, and no stem imports a sibling. Inside
-`training`, a framework imports only `training.method` and never another framework. A new
-framework is a new sub-package; it is enforced as soon as its name is added to the contract (6.1).
-Bundle exporters read files that training wrote and import no training code.
+`training`, frameworks, `study` and `mlops` are independent of each other and import at most
+`training.types`; only `pipelines` combines them. A new framework is a new sub-package; it is
+enforced as soon as its name is added to the contract (6.1). Bundle exporters read files that
+training wrote and import no training code.
+
+**Training blocks** (D15, D16):
+
+- `types` holds what the blocks exchange: `TrainingResult` (was `ExperimentResult`) and
+  `Objective`. A framework returns a `TrainingResult`; `study`, `mlops` and `pipelines` read it.
+- `study` runs Optuna studies for any framework. It defines what it needs as a `typing.Protocol`
+  (`Trainable`: build a validated configuration from a sampled document, train it), so a
+  framework satisfies it without importing `study`. Only Lightning uses it today; Ultralytics
+  keeps its own `YOLO.tune` (D17). The study stays a separate block on purpose: a later
+  framework, or Ultralytics, plugs in without changing it.
+- `mlops` holds everything around a run that is not training: MLflow runs, tags and parameters,
+  the model registry and champion alias (`ModelRegistry`), run model cards and git provenance.
+- `pipelines` composes them with functions, not classes: `run_stage` (single run or study, with
+  tracking, export and publication) and `run_two_stage`. Two-stage keeps its validated plan as a
+  data object, because every candidate is checked before SupCon trains.
+- The framework does the training and what only it can do: Lightning builds tasks and data,
+  trains, and converts a task to ONNX. `pipelines` decides when to export: before publication,
+  so a failed export publishes nothing.
+
+**Configuration** is split in two levels:
+
+- `core.config` holds everything generic: YAML loading (`loading`, was `config_loading`), the
+  validated setting types with `parse_settings` and `settings_dict` (`settings`), `ComponentSpec`
+  (`components`), and `output_checks` (`validate_output_paths` from `output_paths`, and the config
+  snapshot of A2). It imports no other project module; the rest of core sits on top of it.
+- Each stem, each training framework and each training block (`study`, `mlops`, `pipelines`)
+  has one `configuration` module that holds all of its
+  settings types and nothing else. They stay out of core because they describe the stem's own
+  domain (encoders, objectives, schedulers, detectors): in core they would make core import the
+  stem or absorb its types, and every new framework would edit core (D14). A `configuration`
+  module imports `core.config` and, to resolve names while parsing (5.4), its stem's
+  extension-point module. Nothing in it trains, downloads or writes output. The rest of the stem
+  imports it, never the reverse.
+
+| Stem | `configuration` holds | Phase |
+| --- | --- | --- |
+| acquisition | the acquisition config with its `source` block (D11) | U4 |
+| curation | the typed settings of the P3 steps | P3 |
+| cropping | the settings part of `DatasetCreationPlan` | U3 |
+| `training.lightning` | `StageConfiguration` and subclasses, `OnnxExportSettings`, `SchedulerPhase`, `CE_METRIC`, the trainer rules (V1) | P4 |
+| `training.study` | `StudyConfiguration` (the `tuning` section), `reject_search_tags` | TR1 |
+| `training.mlops` | `MlflowConfiguration` (the `mlflow` section) | TR2 |
+| `training.pipelines` | `TwoStageConfiguration`, `SharedData`, `StageStudies` | TR2 |
+| `training.ultralytics` | `UltralyticsSettings`, `MlflowTrackingConfiguration` and their kwargs checks | P4 |
+
+A stage configuration no longer holds the `mlflow` and `tuning` sections, since those belong to
+`mlops` and `study`. Config files keep their keys: `pipelines` splits both sections off the document
+and hands the rest to the framework.
+| bundle | the export settings (D2) | U5 |
 
 ### 5.2 Inside the training stem
 
 ```mermaid
 flowchart TB
   subgraph training["smartrodent.training"]
-    method["method: TrainingMethod, TrainingOutcome"]
+    pipelines["pipelines: run_stage, run_two_stage,<br/>TwoStagePlan, configuration"]
     subgraph lightning["training.lightning"]
-      l_methods["methods: SupConMethod, ClassifierMethod, TwoStageMethod"]
-      l_orch["two_stage_training, training_studies"]
-      l_search["hyperparameter_search, search_space"]
-      l_exp["classifier_training, supcon_training, stage_experiment"]
-      l_config["stage_configurations"]
-      l_exec["stage_runner, classifier_task, supcon_task, onnx_export, publication"]
-      l_blocks["experiment_results, experiment_support, classifier_champions,<br/>encoders, yolo_encoder, metrics, training_optimization, datasets"]
-      l_methods --> l_orch & l_exp
-      l_orch --> l_exp & l_search
-      l_exp --> l_config & l_exec
-      l_config & l_exec & l_search --> l_blocks
+      l_stages["stages: SupConStage, ClassifierStage"]
+      l_exec["stage_runner, classifier_task, supcon_task, onnx_export"]
+      l_blocks["metrics, training_optimization, datasets"]
+      l_config["configuration"]
+      l_ext["encoders, yolo_encoder (extension point)"]
+      l_stages --> l_exec --> l_blocks --> l_config --> l_ext
+    end
+    subgraph study["training.study"]
+      s_study["study: Study, Trainable protocol"] --> s_space["search_space"] --> s_config["configuration"]
+    end
+    subgraph mlops["training.mlops"]
+      m_reg["registry: ModelRegistry; run cards"] --> m_track["tracking: runs, tags, params,<br/>artifacts, git provenance"] --> m_config["configuration"]
     end
     subgraph ultralytics["training.ultralytics"]
-      u_methods["methods: UltralyticsTrain, UltralyticsTune"] --> u_train["yolo_training"]
+      u_train["yolo_training"] --> u_config["configuration"]
     end
     keras["training.keras (later)"]:::future
+    types["types: TrainingResult, Objective"]
   end
-  l_methods & u_methods --> method
-  keras -.-> method
+  pipelines --> l_stages & s_study & m_reg
+  l_stages & s_study & m_reg --> types
+  keras -.-> types
   classDef future stroke-dasharray: 5 5
 ```
 
-`stage_configurations` no longer imports `stage_runner`, `classifier_task` or `supcon_task` (P4).
-`stages.py` is gone (P5); each experiment names its configuration class. `publication` is
-`ModelPublication` after U7: it registers the run's files instead of a pickled model.
+Each layer may import any layer below it. The CLI calls `pipelines` for Lightning and
+`training.ultralytics` directly for Ultralytics, which keeps its own loop and tuner (D17).
+
+- Lightning's `configuration` replaces `stage_configurations` (P4). Unlike it, it imports neither
+  the runner nor the tasks, and holds no `mlflow` or `tuning` section (5.1).
+- `SupConStage` and `ClassifierStage` replace the `StageExperiment` hierarchy (TR2). Each builds its
+  task and data from a configuration, trains through `StageRunner`, converts the best checkpoint to
+  ONNX and returns a `TrainingResult`. Tracking, card and publication leave them for `mlops`.
+  Both satisfy `study.Trainable`.
+- `study` is `training_studies` and `hyperparameter_search` merged (L1), with `search_space`.
+- `mlops.registry` is `ModelPublication` and `ClassifierChampionRegistry` merged (L3). It registers
+  the run's files instead of a pickled model (D13).
+- The `Stage` descriptor and its two module-level constants (today's `stages.py`) are gone: the
+  study takes the stage object itself. The new `stages` module holds the two stage classes.
 
 ### 5.3 Classes
 
+The classes are drawn in three diagrams: core and the data stems, how training is composed, and
+the training frameworks. Classes that appear in two diagrams are the same class.
+
+**Core and data stems**
+
 ```mermaid
+%%{init: {"class": {"rankSpacing": 80, "nodeSpacing": 40}}}%%
 classDiagram
-  namespace core {
+  direction TB
+  namespace core_config {
     class ComponentSpec {
       +name
       +parameters
       +resolve(namespace, base)
       +build(namespace, base)
+    }
+    class settings {
+      <<module>>
+      +setting types: Count, Nonblank, PathSetting, ...
+      +parse_settings(type, values)
+      +settings_dict(settings)
+    }
+    class loading {
+      <<module>>
+      +load_yaml(path)
+      +load_section(path, keys)
+    }
+    class output_checks {
+      <<module>>
+      +validate_output_paths(...)
+      +snapshot_config(...)
     }
   }
   namespace acquisition {
@@ -474,59 +587,6 @@ classDiagram
     class DetectorLayout
     class ClassifierLayout
   }
-  namespace training {
-    class TrainingMethod {
-      <<abstract>>
-      +run() TrainingOutcome
-    }
-    class TrainingOutcome
-  }
-  namespace training_lightning {
-    class SupConMethod
-    class ClassifierMethod
-    class TwoStageMethod
-    class StageStudy
-    class StageExperiment {
-      <<abstract>>
-      +configuration_type$
-      +init(configuration, provenance)
-      +run_with_result()
-      +promote()
-    }
-    class SupConExperiment
-    class ClassifierExperiment
-    class StageConfiguration {
-      <<abstract>>
-      +objective
-      +encoder
-      +artifacts()
-      +input_files()
-    }
-    class SupConConfiguration
-    class ClassifierConfiguration
-    class StageRunner
-    class ModelPublication
-    class Encoder {
-      <<Protocol>>
-      +feature_dim
-      +forward(images)
-    }
-    class YoloEncoder
-    class ImageDataset
-    class MultiViewImageDataset
-  }
-  namespace training_ultralytics {
-    class UltralyticsTrain
-    class UltralyticsTune
-    class UltralyticsTrainer
-    class UltralyticsTask {
-      <<Protocol>>
-      +data_argument(dataset)
-      +epoch_metrics(trainer)
-    }
-    class DetectTask
-    class ClassifyTask
-  }
   namespace bundle {
     class BundleExporter {
       <<abstract>>
@@ -535,7 +595,6 @@ classDiagram
     class OnnxBundleExporter
     class UltralyticsBundleExporter
   }
-
 
   ImageAcquisition *-- RecordSource
   ImageAcquisition *-- ImageDownloader
@@ -555,42 +614,182 @@ classDiagram
   DatasetLayout <|-- DetectorLayout
   DatasetLayout <|-- ClassifierLayout
 
-  TrainingMethod ..> TrainingOutcome
-  TrainingMethod <|-- SupConMethod
-  TrainingMethod <|-- ClassifierMethod
-  TrainingMethod <|-- TwoStageMethod
-  TrainingMethod <|-- UltralyticsTrain
-  TrainingMethod <|-- UltralyticsTune
-
-  SupConMethod ..> StageStudy
-  ClassifierMethod ..> StageStudy
-  StageStudy ..> StageExperiment
-  SupConMethod ..> SupConExperiment
-  ClassifierMethod ..> ClassifierExperiment
-  TwoStageMethod ..> StageExperiment
-  StageExperiment <|-- SupConExperiment
-  StageExperiment <|-- ClassifierExperiment
-  StageExperiment *-- StageConfiguration
-  StageExperiment *-- StageRunner
-  StageExperiment ..> ModelPublication
-  StageConfiguration <|-- SupConConfiguration
-  StageConfiguration <|-- ClassifierConfiguration
-  StageConfiguration ..> Encoder
-  Encoder <|.. YoloEncoder
-  ImageDataset <|-- MultiViewImageDataset
-
-  UltralyticsTrain *-- UltralyticsTrainer
-  UltralyticsTune *-- UltralyticsTrainer
-  UltralyticsTrainer *-- UltralyticsTask
-  UltralyticsTask <|.. DetectTask
-  UltralyticsTask <|.. ClassifyTask
-
   BundleExporter <|-- OnnxBundleExporter
   BundleExporter <|-- UltralyticsBundleExporter
 
-  note for ComponentSpec "Builds every abstract point by name:\nRecordSource, VLMBackend, Detector, Encoder,\n(5.4)"
+  note for ComponentSpec "Builds every abstract point by name:\nRecordSource, VLMBackend, Detector, Encoder\n(5.4)"
+  note for settings "Every configuration class of every stem\nis parsed with parse_settings"
   note for CurationStep "Placeholder: one class per P3 step\n(filter, materialize, reconcile, split, sample, downsample)"
 ```
+
+**Training: composition**
+
+```mermaid
+%%{init: {"class": {"rankSpacing": 80, "nodeSpacing": 40}}}%%
+classDiagram
+  direction TB
+  namespace training_pipelines {
+    class pipelines {
+      <<module>>
+      +run_stage(stage, document)
+      +run_two_stage(configuration)
+    }
+    class TwoStageConfiguration
+    class TwoStagePlan
+    class TwoStageResult
+  }
+  namespace training_study {
+    class Trainable {
+      <<Protocol>>
+      +protected
+      +configure(document, directory)
+      +train(configuration, epoch_callback)
+    }
+    class Study {
+      +preflight()
+      +run() StudyResult
+    }
+    class SearchSpace
+    class StudyConfiguration
+    class StudyResult
+  }
+  namespace training_mlops {
+    class MlflowConfiguration
+    class Tracking {
+      +start_run(name, parent)
+      +run_tags()
+      +log_best_artifacts(result)
+    }
+    class ModelRegistry {
+      +register(result, files, tags)
+      +promote(result)
+    }
+  }
+  namespace training_lightning {
+    class SupConStage
+    class ClassifierStage
+  }
+  namespace training_types {
+    class TrainingResult {
+      +best_checkpoint
+      +best_epoch
+      +best_value
+      +objective
+      +validation_dataset
+    }
+    class Objective {
+      +metric
+      +mode
+      +check(result, split)
+      +select_best(results)
+    }
+  }
+
+  pipelines ..> TwoStagePlan
+  pipelines ..> Study
+  pipelines ..> Tracking
+  pipelines ..> ModelRegistry
+  pipelines ..> SupConStage
+  pipelines ..> ClassifierStage
+  TwoStagePlan *-- TwoStageConfiguration
+  TwoStagePlan ..> TwoStageResult
+  TwoStageConfiguration *-- StudyConfiguration
+  TwoStageConfiguration *-- MlflowConfiguration
+
+  Study *-- StudyConfiguration
+  Study *-- SearchSpace
+  Study ..> Trainable
+  Study ..> StudyResult
+  Trainable <|.. SupConStage
+  Trainable <|.. ClassifierStage
+
+  Tracking *-- MlflowConfiguration
+  ModelRegistry *-- MlflowConfiguration
+
+  StudyResult o-- TrainingResult
+  ModelRegistry ..> TrainingResult
+  SupConStage ..> TrainingResult
+  ClassifierStage ..> TrainingResult
+  TrainingResult ..> Objective
+
+  note for Trainable "Structural: a framework satisfies it\nwithout importing study (D16)"
+```
+
+**Training: frameworks**
+
+```mermaid
+%%{init: {"class": {"rankSpacing": 80, "nodeSpacing": 40}}}%%
+classDiagram
+  direction TB
+  namespace training_lightning {
+    class SupConStage
+    class ClassifierStage
+    class StageRunner
+    class OnnxExporter
+    class ImageDataset
+    class MultiViewImageDataset
+    class Encoder {
+      <<Protocol>>
+      +feature_dim
+      +forward(images)
+    }
+    class YoloEncoder
+  }
+  namespace training_lightning_configuration {
+    class StageConfiguration {
+      <<abstract>>
+      +objective
+      +encoder
+      +artifacts()
+      +input_files()
+    }
+    class SupConConfiguration
+    class ClassifierConfiguration
+    class SchedulerPhase
+  }
+  namespace training_ultralytics {
+    class UltralyticsTrainer
+    class UltralyticsTask {
+      <<Protocol>>
+      +data_argument(dataset)
+      +epoch_metrics(trainer)
+    }
+    class DetectTask
+    class ClassifyTask
+  }
+  namespace training_ultralytics_configuration {
+    class UltralyticsSettings
+    class MlflowTrackingConfiguration
+  }
+
+  SupConStage ..> SupConConfiguration
+  ClassifierStage ..> ClassifierConfiguration
+  SupConStage ..> StageRunner
+  ClassifierStage ..> StageRunner
+  SupConStage ..> OnnxExporter
+  ClassifierStage ..> OnnxExporter
+  SupConStage ..> MultiViewImageDataset
+  ClassifierStage ..> ImageDataset
+  ImageDataset <|-- MultiViewImageDataset
+
+  StageConfiguration <|-- SupConConfiguration
+  StageConfiguration <|-- ClassifierConfiguration
+  StageConfiguration *-- SchedulerPhase
+  StageConfiguration ..> Encoder
+  Encoder <|.. YoloEncoder
+
+  UltralyticsTrainer *-- UltralyticsSettings
+  UltralyticsSettings *-- MlflowTrackingConfiguration
+  UltralyticsTrainer *-- UltralyticsTask
+  UltralyticsTask <|.. DetectTask
+  UltralyticsTask <|.. ClassifyTask
+```
+
+Training has no class above the stages: `pipelines` composes stage, study, tracking and registry in
+functions (D16). `TwoStagePlan` and `TwoStageResult` are data. The lightning classes no longer in
+the diagrams (`StageStudy`, `HyperparameterStudy`, `StudyObjective`, `Stage`, `StageExperiment` and
+its subclasses, `ModelPublication`, `ClassifierChampionRegistry`, `SupConData`) are merged or
+removed as listed in 9.8.
 
 The `base.py` protocols are gone: `Filterable` is deleted (P10), `DatasetLoader` becomes
 `RecordSource` (U4) and `Configurable` is deleted (U6) (D4). No project hierarchy is
@@ -615,17 +814,20 @@ flowchart LR
 | Record source | `acquisition.sources.RecordSource` | `acquisition.sources` | iNaturalist, LILA |
 | VLM backend | `curation.vlm_backends.VLMBackend` | `curation.vlm_backends` | Ollama, vLLM |
 | Detector | `cropping.detectors.Detector` | `cropping.detectors` | SpeciesNet |
-| Training framework and method | `training.method.TrainingMethod` | the command in `cli.py` | Lightning: SupCon, classifier, two-stage. Ultralytics: train, tune |
+| Training framework | none: a sibling package of `training`; to be tuned by `study`, its stages satisfy `study.Trainable` | the command in `cli.py` | Lightning: SupCon and classifier stages, composed single or two-stage in `pipelines`. Ultralytics: train and `YOLO.tune` (D17) |
 | Encoder | `training.lightning.encoders.Encoder` | `training.lightning.encoders` | `YoloEncoder` and any factory |
 | Bundle exporter | `bundle.base.BundleExporter` | the command in `cli.py` | MLflow classifier, Ultralytics checkpoint |
 | Augmentations, optimizers, schedulers, samplers, pruners, metrics | third-party bases | `torchvision`, `torch`, `optuna`, `sklearn` | unchanged |
 
-Adding a framework, for example Keras, takes four steps and changes no existing behaviour:
+Adding a framework, for example Keras, takes these steps and changes no existing behaviour:
 
-1. Create the `training.keras` package with `TrainingMethod` subclasses.
-2. Add a bundle exporter, if the framework's models are delivered.
-3. Name the framework in the import-linter contract (6.1).
-4. Add its commands to `cli.py` (5.5).
+1. Create the `training.keras` package with its `configuration` and stage classes that train
+   and return a `training.types.TrainingResult`.
+2. To tune it with `study`, give the stages the methods of `study.Trainable`; to track and
+   publish it, compose it with `mlops` in `pipelines`. Both are optional.
+3. Add a bundle exporter, if the framework's models are delivered.
+4. Name the framework in the import-linter contract (6.1).
+5. Add its commands to `cli.py` (5.5).
 
 ### 5.5 CLI
 
@@ -648,6 +850,9 @@ def create_dataset(config):
 
     DatasetCreationPlan.from_yaml(config).create()
 ```
+
+The Lightning training commands call `training.pipelines` (`run_stage`, `run_two_stage`); the
+Ultralytics commands call `UltralyticsTrainer`. There is no `TrainingMethod` class between them (D16).
 
 A new command is a new function in this module. Logging setup and config snapshots stay what each
 script does today. `click` becomes a declared dependency, and `[project.scripts]` gets
@@ -688,7 +893,7 @@ flowchart LR
   samp --> crop["cropping<br/>create datasets"]
   crop -->|"detector dataset:<br/>images + box labels"| ult["training.ultralytics"]
   crop -->|"classifier dataset:<br/>class folders of crops"| ult
-  crop -->|"classifier dataset"| lig["training.lightning"]
+  crop -->|"classifier dataset"| lig["training.pipelines<br/>with lightning and mlops"]
   lig -->|"run artifacts + registry version"| reg[(MLflow)]
   reg --> ob["bundle<br/>OnnxBundleExporter"]
   ult -->|"run folder: best.pt"| ub["bundle<br/>UltralyticsBundleExporter"]
@@ -712,8 +917,8 @@ flowchart LR
   art -->|"best.ckpt"| reuse["CheckpointEncoder and reload:<br/>plain-data hyperparameters, bare class names"]
 ```
 
-No pickled model is logged. A registered version is the run's own `best_model/` folder, so the
-registry and the bundle read the same files. Loading a version means loading its checkpoint into
+No pickled model is logged. `mlops.ModelRegistry` registers the run's own `best_model/` folder as
+the version, so the registry and the bundle read the same files. Loading a version means loading its checkpoint into
 the task class named by the stage. That needs only the current code, not the module path the
 model was trained under.
 
@@ -721,12 +926,12 @@ model was trained under.
 
 Every phase keeps config keys, command lines, file layouts and checkpoint hyperparameters, except
 where the phase says otherwise: U4 and the D2 change alter configs, and U6 changes command lines.
-Module paths change only in U1 and P11. After those phases, MLflow models pickled before them no
-longer load (D7); U7 stops pickling models altogether (D13). Each follows `AGENTS.md`: plan and test list approved, tests first,
+Module paths change only in U1, P11, TR1 and TR2. After those phases, MLflow models pickled before
+them no longer load (D7); TR2 stops pickling models altogether (D13). Each follows `AGENTS.md`: plan and test list approved, tests first,
 reviewer afterwards. "Needs" lists what must be merged before it.
 
 For every phase: update the README diagrams and library map when imports or public classes change
-(P1-P7, P10, P11, U1-U7), and add each new library module to the `deps` of the DVC stages that run it.
+(P1-P7, P10, P11, U1-U6, TR1, TR2), and add each new library module to the `deps` of the DVC stages that run it.
 No phase touches `dvc.yaml` `outs`; fix B0 before editing that file for anything else.
 
 | Phase | Change | Tests touched | Needs |
@@ -734,26 +939,31 @@ No phase touches `dvc.yaml` `outs`; fix B0 before editing that file for anything
 | **P0** | Folded into P11: the contracts are written once, against the packages. | none | none |
 | **P1** (S1) | Empty `__init__.py`; three scripts import from the modules. Update the README; `dvc.yaml` is unchanged. | `test_script_conventions.py` (patch target at `:227`); new: importing `lila` and `dataset_splitting` loads neither mlflow, ultralytics nor onnxruntime | none; D1 |
 | **P2** (S2) | Core `records`: discover, read, anchor and write species record trees. Each caller keeps its present options. Add it to the `deps` of both `create_yolo_*_dataset` stages. | new `test_records.py` (Hypothesis: path round trip, moved bundle); unchanged and green: `test_script_filter_data_vlm`, `_split_dataset`, `_sample_training_dataset`, `_materialize_filtered_data`, `_reconcile_filtered_data`, `test_inaturalist`, `test_lila`, `test_yolo_dataset_creation` | none |
-| **P3** (S2, S3, V10, V15) | Move materialize, reconcile, filter, split and downsample logic into curation modules with typed settings; missing keys still raise `KeyError`, unknown keys stay ignored and no value accepted today is rejected (tightening is D2, which also covers the export config). Scripts keep `main(config_path)`. `sample_training_dataset.py` keeps `compute_oversampling` and its source snapshot. Add the new modules to `dvc.yaml` deps. | the five curation `test_script_*`, `test_script_conventions.py:15-108`, `test_dataset_splitting`, `test_vlm_filter` | P2 |
-| **P4** (S4, S8 note, V1, V4, V5) | Settings below behaviour: move trainer rules, objective constants and `CheckpointEncoder` down; pass validated objects to tasks; one `tracked_mode` default. | `test_stage_configurations`, `test_classifier_lightning`, `test_classifier_head`, `test_classifier_publication`, `test_supcon_lightning`, `test_epoch_rows`, `classifier_task_test_support.py`; new: a checkpoint written before the change still loads | none |
-| **P5** (S5, S2 scripts) | Declare `objective` and `encoder` on the base configuration; experiments share one constructor signature; one lightning function chooses study or single run for the train scripts. | `test_stage_study`, `test_stage_configurations`, `test_two_stage_lightning`, `test_script_train_stages`, `test_training_logging`, `test_classifier_publication` | P4 |
-| **P6** (V2, V3, V6, V8, V9, V16) | Build once, pass on. | `test_hyperparameter_search`, `test_stage_study`, `test_two_stage_lightning`, `test_stage_configurations`, `test_classifier_champions`, `test_classifier_publication`, `test_experiment_support` | P5 |
-| **P7** (S6) | `RunArtifacts` names the published files; publication, cards and the bundle use it. | `test_onnx_bundle`, `test_classifier_publication`, `test_model_card`, `test_output_path_aliases` | the Ultralytics exporter and U5 (below) |
+| **P3** (S2, S3, V10, V15) | Move materialize, reconcile, filter, split and downsample logic into curation modules with typed settings in `curation.configuration` (5.1); missing keys still raise `KeyError`, unknown keys stay ignored and no value accepted today is rejected (tightening is D2, which also covers both export configs). Scripts keep `main(config_path)`. `sample_training_dataset.py` keeps `compute_oversampling` and its source snapshot. Add the new modules to `dvc.yaml` deps. | the five curation `test_script_*`, `test_script_conventions.py:15-108`, `test_dataset_splitting`, `test_vlm_filter` | P2 |
+| **P4** (S4, S8 note, V1, V4, V5) | Settings below behaviour: `training.lightning.configuration` replaces `stage_configurations` and collects the lightning settings types (5.1), including trainer rules and objective constants; it imports neither runner nor tasks. Move `CheckpointEncoder` down; pass validated objects to tasks; one `tracked_mode` default. Split the Ultralytics settings types out of `yolo_training` into `training.ultralytics.configuration`. | `test_stage_configurations`, `test_yolo_training`, `test_classifier_lightning`, `test_classifier_head`, `test_supcon_lightning`, `test_epoch_rows`, `classifier_task_test_support.py`; new: a checkpoint written before the change still loads | TR2 |
+| **P5** (S5, S2 scripts; **superseded by TR1 and TR2**) | `objective` and `encoder` on the base configuration move to TR1 (the `Trainable` contract needs them); the shared constructor disappears with the experiment classes, and choosing study or single run becomes `pipelines.run_stage` (TR2). | — | — |
+| **P6** (V2, V3, V6, V8, V9, V16) | Build once, pass on. | `test_hyperparameter_search`, `test_stage_study`, `test_two_stage_lightning`, `test_stage_configurations`, `test_classifier_champions`, `test_classifier_publication`, `test_experiment_support` (or their successors after TR1 and TR2) | P4 |
+| **P7** (S6) | `RunArtifacts` names the published files; publication, cards and the bundle use it. | `test_onnx_bundle`, `test_classifier_publication`, `test_model_card`, `test_output_path_aliases` | U5 (below) |
 | **P8** (T1-T6) | Move `bounded_cpu_threads` to `conftest.py`; split the large support file by subject; make the logger list public in `logging_setup` and use it; stop reading private attributes and the private MLflow module where MLflow offers a way. | the modules named in section 3.4, `test_logging_setup` | none |
 | **P9** (target "one entry"; **superseded by U6**, D12) | `smartrodent/main.py` with one subcommand per script, each importing its stem only when chosen (otherwise S1 returns); delete the scripts. Changes command lines in `dvc.yaml` and README, and `__main__:compute_oversampling` stops resolving. | all `test_script_*`, `test_training_logging` (runs the scripts) | P1, P3, P5; D5 |
 | **P10** (S9) | Delete `Filterable` and `VLMFilter`'s use of it. `Configurable` goes in U6 and `DatasetLoader` in U4 (D4). | `test_base`, `test_vlm_filter` | D4 |
 | **P11** (D7) | Move the modules into stem packages (6.1), with no shims. Add `import-linter` (dev extra, pre-commit) with the contracts in 6.1. Update the README, `dvc.yaml` `deps` and every `module:attr` name in configs. | Import lines and patch targets in every test module. New: the import-linter run, part of the test command in `AGENTS.md`. A Lightning checkpoint written before the move still loads. | P1, U1. Do it before P2, so later phases are written in the new layout |
+| **TR1** (D15, D16, S5, L1, L2, L4) | `training.types` (`TrainingResult`, `Objective` with one result check) and `training.study`: `Study` from `StageStudy` and `HyperparameterStudy`, `search_space`, `StudyConfiguration`, `reject_search_tags`, and the `Trainable` protocol. Declare `objective` and `encoder` on the base stage configuration. Remove `StudyObjective`, `select_best_experiment` and `stages.py`; the study takes a stage object. Study keys, `study.yaml` and Optuna storage stay as they are. | `test_hyperparameter_search`, `test_stage_study`, `test_search_space`, `test_experiment_results`, `test_two_stage_lightning`, `study_test_support.py`. New: a study runs with a minimal non-Lightning `Trainable` (proves the protocol is the only coupling); Hypothesis: `Objective.select_best` returns the first of equal best values for any order of results | P11 |
+| **TR2** (D13, D16, S5, L3, L5, L6; replaces U7) | `training.mlops`: `MlflowConfiguration`, tracking, `ModelRegistry` from `ModelPublication` and `ClassifierChampionRegistry`; it registers the run's `best_model/` folder (checkpoint, ONNX, config, cards) instead of logging a pickled model; cards become run artifacts; `model_artifact_name` leaves `MlflowConfiguration`. `training.pipelines`: `run_stage` and `run_two_stage` with `TwoStageConfiguration`, `TwoStagePlan`, `TwoStageResult`; `mlflow` and `tuning` are split off the stage document there. Lightning: `SupConStage` and `ClassifierStage` replace `StageExperiment` and its subclasses; `SupConData` folds into `SupConStage`. Check the registration call against the installed MLflow. | `test_classifier_experiment`, `test_supcon_lightning`, `test_classifier_publication`, `test_classifier_champions`, `test_experiment_support`, `test_two_stage_lightning`, `test_script_train_stages`, `test_training_logging`, `test_onnx_lightning`, `test_onnx_bundle`. New: no `mlflow.pytorch` model is logged; the version's source lists the checkpoint and the ONNX file; the bundle exports from such a version; a failed export publishes nothing; `lightning` imports neither `study` nor `mlops` (contract) | TR1 |
 
-**The Ultralytics exporter** (`planning/plan_ultralytics_bundle_exporter.md`, now uncommitted
-in `ultralytics_bundle.py`) fits this mapping. It joins the bundle stem, uses `model_card` and
-`transforms` from core, and imports no sibling. Finish it together with U5, before P7, since all
-three reshape `onnx_bundle`.
+**The Ultralytics exporter** (`planning/plan_ultralytics_bundle_exporter.md`, committed in
+`ultralytics_bundle.py` without a shared base) fits this mapping. It joins the bundle stem, uses
+`model_card` from core and seven names from `onnx_bundle`, and imports no sibling. Do U5 before
+P7, since both reshape `onnx_bundle`.
 
 Phases U1-U7 (section 9.6) add the simplification and extension-point work. U6 replaces P9.
+TR1 and TR2 (D15-D17, section 9.8) split training into `types`, `study`, `mlops`, `pipelines` and the
+frameworks; they replace P5 and U7.
 
-**Order of the structural phases:** P1 → U1 → P11 → U7 → P2 → P3 → … → U6. Moving to packages
-early means later phases are written in the final layout only once. U7 comes next because P4-P7
-change publication and should not be written twice. The CLI (U6) is built last.
+**Order of the structural phases:** P1 → U1 → P11 → TR1 → TR2 → P2 → P3 → P4 → … → U6. Moving to
+packages early means later phases are written in the final layout only once. TR1 and TR2 come next
+because they move most of the lightning code, and P4-P7 should be written against the result.
+The CLI (U6) is built last.
 
 **Fix track** (separate, behaviour-changing), in this order:
 
@@ -762,7 +972,7 @@ change publication and should not be written twice. The CLI (U6) is built last.
 3. B1 and B2.
 4. D6 in reconcile and materialize: allow an empty partition when the materialized one was empty; fail when no deciding column matches the prefix.
 5. B3/V14, V13, B4, B6, B8.
-6. D2 after P3: curation configs and the export config reject unknown keys.
+6. D2 after P3: curation configs and both export configs reject unknown keys.
 
 B5 and B7 are fixed in U4 (D9).
 
@@ -771,17 +981,23 @@ B5 and B7 are fixed in U4 (D9).
 ```text
 smartrodent/
   cli.py                entry (U6)
-  core/                 settings, config_loading, components, logging_setup, transforms,
-                        model_card, output_paths, records
-  acquisition/          inaturalist, lila, http_session (+ sources, downloader in U4)
-  curation/             vlm_filter, vlm_backends (U3), dataset_splitting (+ P3 modules)
-  cropping/             yolo_dataset_creation, detectors (U3)
+  core/
+    config/             loading (was config_loading), settings (was training_validation),
+                        components, output_checks (from output_paths)
+    ...                 logging_setup, transforms, model_card, output_paths, records
+  acquisition/          inaturalist, lila, http_session (+ configuration, sources, downloader in U4)
+  curation/             vlm_filter, vlm_backends (U3), dataset_splitting (+ configuration, P3 modules)
+  cropping/             yolo_dataset_creation, detectors (+ configuration in U3)
   training/
-    method.py           TrainingMethod, TrainingOutcome (U6)
-    lightning/          the 21 lightning modules of section 1, flat, + methods (U6)
-    ultralytics/        yolo_training, + methods (U6)
-    <framework>/        a later framework, e.g. keras (D14)
-  bundle/               base (U5), onnx_bundle, ultralytics_bundle
+    types.py            TrainingResult, Objective (TR1)
+    study/              study, search_space, configuration (TR1)
+    mlops/              tracking, registry, cards, configuration (TR2)
+    pipelines/          single and two-stage composition, configuration (TR2)
+    lightning/          stages, stage_runner, tasks, datasets, metrics, training_optimization,
+                        encoders, yolo_encoder, onnx_export, configuration (P4); flat
+    ultralytics/        yolo_training, configuration (P4)
+    <framework>/        a later framework, e.g. keras (D14), with its own configuration
+  bundle/               base (U5), onnx_bundle, ultralytics_bundle (+ configuration in U5)
   evaluation/           eval
 ```
 
@@ -806,12 +1022,22 @@ layers = [
 ]
 
 [[tool.importlinter.contracts]]
-name = "Training frameworks are independent extensions"
+name = "Configuration is the base of core"
+type = "layers"
+containers = ["smartrodent.core"]
+layers = [
+    "logging_setup : transforms : model_card : output_paths : records",
+    "config",
+]
+
+[[tool.importlinter.contracts]]
+name = "Training: frameworks, study and mlops are independent; pipelines composes them"
 type = "layers"
 containers = ["smartrodent.training"]
 layers = [
-    "lightning | ultralytics",   # a new framework is added here (D14)
-    "method",
+    "pipelines",
+    "lightning | ultralytics | study | mlops",   # a new framework is added here (D14)
+    "types",
 ]
 
 [[tool.importlinter.contracts]]
@@ -819,15 +1045,17 @@ name = "Lightning internal layers (5.2)"
 type = "layers"
 containers = ["smartrodent.training.lightning"]
 layers = [
-    "methods",
-    "two_stage_training : training_studies",
-    "classifier_training : supcon_training : stage_experiment : hyperparameter_search : search_space",
-    "stage_configurations : stage_runner : classifier_task : supcon_task : onnx_export",
-    # the building blocks of 5.2 (experiment_results, encoders, ...) as the last layer
+    "stages",
+    "stage_runner : classifier_task : supcon_task : onnx_export",
+    "metrics : training_optimization : datasets",
+    "configuration",
+    "encoders : yolo_encoder",
 ]
 ```
 
-The exact layer lists are fixed in P11. `:` marks siblings that may import each other, and `|`
+The exact layer lists are fixed in P11. Every other stem and framework gets the same kind of
+contract once it has a `configuration` module: `configuration` is its lowest layer, above only
+the stem's extension-point module. `:` marks siblings that may import each other, and `|`
 marks independent ones. The contracts replace S1's exception: `smartrodent/__init__.py` is empty
 after P1. Lightning checkpoints survive the move: their encoder specs are plain data
 (`classifier_task.py:33` loads them with `weights_only=True`), as long as their bare names still
@@ -844,6 +1072,8 @@ resolve in the encoder namespace.
 | `components` ⇢ any `module:attr` | Intended extension point for trusted configuration. |
 | `encoders` → `torch...batchnorm._BatchNorm` | torch has no public common BatchNorm base; listing public classes would miss lazy and custom subclasses. Accept it. |
 | inside `training.lightning`: `onnx_export` → both tasks | Downward, within one framework. |
+| `training.study` ⇢ framework stages | Through the `Trainable` protocol only: structural typing, no import in either direction (D16). |
+| `training.pipelines` → a framework, `study`, `mlops` | Downward: composition is the one place that knows all three. |
 
 ## 8. Decisions for you
 
@@ -852,20 +1082,23 @@ All decided on 2026-12-04.
 | # | Question | Decision |
 | --- | --- | --- |
 | D1 | P1 removes `from smartrodent import VLMFilter, UltralyticsTrainer, ...`. Acceptable? | **Yes.** |
-| D2 | Should curation configs reject unknown keys after P3? | **Yes**, as its own small change after P3 (fix track), with the export config too. |
+| D2 | Should curation configs reject unknown keys after P3? | **Yes**, as its own small change after P3 (fix track), with both export configs too. |
 | D3 | May `YoloDatasetCreator` stop validating its arguments (V12)? | **Remove, with priority.** Creators are not built by hand; runs go through the plan. Second in the fix track, after B0. |
 | D4 | Delete the unused protocols in `base.py` (S9)? | **As recommended:** delete `Filterable` (P10). `Configurable` is deleted (U6) and `DatasetLoader` becomes `RecordSource` (U4). |
 | D5 | Do P9? | **Settled** by D12: U6 replaces P9. |
 | D6 | Empty partitions in reconcile, and "no matching column keeps all rows": keep as specified? | **As recommended:** allow an empty partition when the materialized one was empty; fail when no deciding column matches. Fix track. |
 | D7 | Keep the flat module layout (stems enforced by contracts only)? | **No.** Sub-packages wherever they keep the architecture rules (P11, 6.1); breaking pickled models is accepted. `import-linter` enforces the contracts. |
 | D8 | Load the model card template once for a two-stage run (V7), ignoring edits made while it trains? | **Keep the re-read.** V7 is dropped from P6. |
-| D13 | Stop logging the pickled model to MLflow (`experiment_support.py:170-174`, `serialization_format="pickle"`)? Nothing in the repository loads it: bundles are built from `best.onnx`, `config.yaml` and the card. | **Yes** (U7). Registry versions point at the run's Lightning checkpoint and ONNX file. |
-| D14 | Should the training framework be an extension point, rather than two fixed stems? | **Yes.** One `training` stem with a `TrainingMethod` base and one sub-package per framework (`lightning`, `ultralytics`, later e.g. `keras`). |
+| D13 | Stop logging the pickled model to MLflow (`experiment_support.py:170-174`, `serialization_format="pickle"`)? Nothing in the repository loads it: bundles are built from `best.onnx`, `config.yaml` and the card. | **Yes** (TR2, which absorbs U7). Registry versions point at the run's Lightning checkpoint and ONNX file. |
+| D14 | Should the training framework be an extension point, rather than two fixed stems? | **Yes.** One `training` stem with one sub-package per framework (`lightning`, `ultralytics`, later e.g. `keras`). The `TrainingMethod` base originally planned here is dropped by D16. |
+| D15 | Where do the framework-independent training blocks live? | **Inside `training`**, next to the frameworks: `types`, `study`, `mlops`, `pipelines` (TR1, TR2). Only training uses them; core stays for code every stem needs. |
+| D16 | How are study, MLOps and a framework combined? | **By composition in `pipelines`, with functions.** No `TrainingMethod` classes; the CLI calls the `pipelines` functions. `study` is parameterized over the framework through the `Trainable` protocol. It has one user today, and stays a separate block on purpose, so other frameworks can use it later. It is not to be folded into `lightning`. |
+| D17 | Does Ultralytics move onto the Optuna study? | **No.** Ultralytics keeps `YOLO.tune` and its own MLflow tracking; it uses neither `study` nor `mlops`. Implementing `Trainable` is the way to move it later. |
 
 ## 9. Simplification and extension points
 
 Added after review on request. Evidence: `components.py`, the selection code of every stem, all
-entry scripts, the uncommitted `ultralytics_bundle.py`, and an import scan of `training_validation`.
+entry scripts, `ultralytics_bundle.py`, and an import scan of `training_validation`.
 
 ### 9.1 `training_validation` stays in core, renamed
 
@@ -876,9 +1109,12 @@ curation, cropping, lightning and ultralytics import it (21 modules), and so do 
 target forbids.
 
 - **Rename it to `settings` (U1).** Nothing persisted refers to it: it defines type aliases, two
-  TypedDicts (whose instances are plain dicts) and two functions.
+  TypedDicts (whose instances are plain dicts) and two functions. P11 moves it into `core.config`
+  (5.1).
 - Move its two lightning-only types to their users: `OnnxExportSettings` (only
-  `stage_configurations`) and `SharedData` (only `two_stage_training`).
+  `stage_configurations`) and `SharedData` (only `two_stage_training`). Later P4 moves
+  `OnnxExportSettings` into `training.lightning.configuration`, and TR2 moves `SharedData` into
+  `training.pipelines`.
 
 ### 9.2 The registry already exists
 
@@ -913,38 +1149,39 @@ The mechanism is there; what is missing is applying it the same way everywhere:
 | Detector (cropping) | Protocol and `SpeciesNetDetector` inside the creator's module | `detectors.py`: `Detector` base and `SpeciesNetDetector`; the plan resolves bare names there. `name: SpeciesNetDetector` keeps working (not pickled anywhere) | SpeciesNet; others via `module:attr` |
 | VLM backend (curation) | Protocol and both backends in `vlm_filter.py` | `vlm_backends.py`, same rule | Ollama, vLLM |
 | Record source (acquisition) | None. `DatasetLoader` has no consumer (S9); one script per source | `RecordSource` base: retrieves one class's records, with `image_url` and `image_file` columns. One `ImageAcquisition` step owns the tree, the snapshot and the download (9.4) | iNaturalist, LILA |
-| Training framework (D14) | Two unrelated stems, `lightning` and `ultralytics` | One `training` stem: `training.method` holds the base, and each framework is a sibling sub-package that imports only `training.method` (5.2, 6.1) | Lightning, Ultralytics; later e.g. Keras |
-| Training method | Five scripts; `Stage` constants in `stages.py`; Ultralytics separate | `TrainingMethod` base in `training.method`: `run() -> TrainingOutcome` (the paths to report). The method decides between study and single run | Lightning: SupCon, classifier, two-stage. Ultralytics: train, tune |
+| Training framework (D14) | Two unrelated stems, `lightning` and `ultralytics` | One `training` stem: each framework is a sibling sub-package that imports at most `training.types` (5.2, 6.1) | Lightning, Ultralytics; later e.g. Keras |
+| Hyperparameter study | Inside lightning (`training_studies`, `hyperparameter_search`), tied to the `Stage` descriptor | `training.study`, parameterized over a framework's stages by the `Trainable` protocol (D16) | Lightning stages; later any framework that implements `Trainable` |
+| Training run composition | Five scripts; `Stage` constants in `stages.py`; Ultralytics separate | `training.pipelines` functions: `run_stage` (study or single run, tracking, export, publication) and `run_two_stage` (D16) | Lightning: SupCon, classifier, two-stage. Ultralytics: its own trainer and tuner (D17) |
 | Bundle exporter | Two classes; `ultralytics_bundle` imports six helpers from `onnx_bundle`; two scripts that differ in one import | `BundleExporter` base: `export()` is fixed (free directory → collect → manifest → checks → write); only collection differs (MLflow version or checkpoint) | MLflow classifier, Ultralytics checkpoint |
 | CLI (entry) | 16 scripts | One click module (5.5) | 15 commands |
 
-`Stage` (`stages.py`) goes as well: `StageExperiment` gets a `configuration_type` class attribute,
-and `StageStudy` takes the experiment class. This removes two module-level values and belongs in P5.
+`Stage` (`stages.py`) goes as well: the study takes the stage object itself (TR1). This removes two
+module-level values.
 
 ### 9.4 Shared capabilities to unify
 
 | # | Capability | Duplicated in | Unified form | Effect |
 | --- | --- | --- | --- | --- |
 | A1 | Download images into a record tree | `inaturalist.py:303-376, 426-468`; `lila.py:330-384`. Same loop: reuse an existing file, GET it, write it, store `image_path` relative to the shared root, rewrite `records.csv`. They differ in 404 handling, and both write in place | One downloader in acquisition; sources only retrieve records | Fixes B5 and B7 once. Changes behaviour for iNaturalist (D9) |
-| A2 | Config snapshot in the output | `inaturalist.py:207` (in the constructor), `lila.py:129-130` (in `from_config`), `train_yolo.py` and `tune_yolo.py` (in the script) | One function in `output_paths`, called by the commands | One snapshot policy everywhere |
-| A3 | Bundle export flow | see 9.3 | `BundleExporter` | Cheapest now, while `ultralytics_bundle` is uncommitted |
-| A4 | Training script body | the five train and tune scripts: parse, float32 precision, logging, study or single run, print | `TrainingMethod.run()`, called by a click command | Replaces "one lightning function chooses study or single run" in P5 |
-| A5 | Construction method name | `from_config`: `InaturalistDataset`, `LilaDataset`, `VLMFilter`, `DatasetSplitter`, `TrainingDatasetSampler`, `UltralyticsTrainer`. `from_yaml`: `DatasetCreationPlan`, `StageConfiguration`, `TwoStageConfiguration`, `StageStudy` | `from_yaml` everywhere | One way to build from a config |
+| A2 | Config snapshot in the output | `inaturalist.py:207` (in the constructor), `lila.py:129-130` (in `from_config`), `train_yolo.py` and `tune_yolo.py` (in the script) | One function in `core.config.output_checks`, called by the commands | One snapshot policy everywhere |
+| A3 | Bundle export flow | see 9.3 | `BundleExporter` | Removes the duplicated export flow before P7 reshapes `onnx_bundle`; both exporters are committed, so U5 refactors both |
+| A4 | Training script body | the five train and tune scripts: parse, float32 precision, logging, study or single run, print | A click command that calls a `pipelines` function (Lightning) or `UltralyticsTrainer` (Ultralytics) (D16, D17) | Replaces "one lightning function chooses study or single run" in P5 |
+| A5 | Construction method name | `from_config`: `InaturalistDataset`, `LilaDataset`, `VLMFilter`, `DatasetSplitter`, `TrainingDatasetSampler`, `UltralyticsTrainer`. `from_yaml`: `DatasetCreationPlan`, `StageConfiguration`, `TwoStageConfiguration`, `StageStudy` (`Study` after TR1) | `from_yaml` everywhere | One way to build from a config |
 
 ### 9.5 Checked, not worth unifying
 
-- **MLflow settings.** `experiment_support.MlflowConfiguration` and
+- **MLflow settings.** `experiment_support.MlflowConfiguration` (`mlops` after TR2) and
   `yolo_training.MlflowTrackingConfiguration` share two calls (`set_tracking_uri`,
   `set_experiment`). The rest differs: registry fields on one side, environment variables for
   Ultralytics' callback and separate train and tune experiment names on the other. A shared base
-  would save two lines and tie the stems together.
+  would save two lines and tie `mlops` to Ultralytics, which D17 keeps apart.
 - **Metrics.** `ValidationMetrics` scores configured sklearn functions on class IDs.
   `ClassifyTask.epoch_metrics` reads Ultralytics' validator. Both use sklearn underneath, but their
   inputs and outputs differ.
 - **Detector and VLM backend.** Both wrap a model that loads lazily, but their call contracts differ,
   so a common base would be empty.
-- **Lightning and Ultralytics training loops.** Ultralytics owns its loop. Only the
-  `TrainingMethod` surface is shared.
+- **Lightning and Ultralytics training loops.** Ultralytics owns its loop and its tuner (D17).
+  They share nothing.
 
 ### 9.6 Added phases
 
@@ -954,11 +1191,11 @@ Each phase follows the same rules as section 6.
 | --- | --- | --- | --- |
 | **U1** | Rename `training_validation` to `settings`; move `OnnxExportSettings` and `SharedData` to their lightning users. Update the README library map and DVC `deps` | Import lines only | None. Do it before P2-P6 so they use the new name |
 | **U2** | `from_yaml` everywhere (A5) | Tests that call `from_config`; `test_base` | None |
-| **U3** | `detectors.py` and `vlm_backends.py`; bare names resolve there | `test_yolo_dataset_creation`, `test_vlm_filter`. New: configs naming `SpeciesNetDetector` and `OllamaBackend` still build; a `module:attr` detector builds; a name defined only in the creator module is rejected | P1 |
-| **U4** | Acquisition: `RecordSource`, `ImageAcquisition`, shared downloader (A1, A2). Replaces `DatasetLoader` | `test_inaturalist`, `test_lila`. New `test_acquisition`, with a Hypothesis test: for any mix of present, missing and withheld images, `records.csv` lists exactly the files on disk | P2; D9, D11 |
-| **U5** | `BundleExporter` base (A3) | `test_onnx_bundle`, the Ultralytics bundle tests | Together with the Ultralytics exporter; before P7 |
-| **U6** | The CLI (5.5): `smartrodent/cli.py` with click, `training.method.TrainingMethod` (A4) and the framework `methods` modules. Delete the scripts and `Configurable`; update `dvc.yaml` `cmd` and `deps` and the README. Move `compute_oversampling` into curation, keeping its source snapshot. Replaces P9 | All `test_script_*`, `test_training_logging`, `test_script_conventions` become tests with click's `CliRunner`; `test_base` goes | **Last:** every other phase |
-| **U7** (D13) | `ModelPublication` registers a version whose source is the run's `best_model/` folder (checkpoint, ONNX, config, cards) instead of logging a pickled model. Cards become run artifacts; `model_artifact_name` leaves `MlflowConfiguration`. Check the registration call against the installed MLflow. | `test_classifier_publication`, `test_classifier_champions`, `test_experiment_support`, `test_onnx_bundle`. New: no `mlflow.pytorch` model is logged; the version's source lists the checkpoint and the ONNX file; the bundle exports from such a version | P11 |
+| **U3** | `detectors.py` and `vlm_backends.py`; bare names resolve there. The settings part of `DatasetCreationPlan` moves to `cropping.configuration` | `test_yolo_dataset_creation`, `test_vlm_filter`. New: configs naming `SpeciesNetDetector` and `OllamaBackend` still build; a `module:attr` detector builds; a name defined only in the creator module is rejected | P1 |
+| **U4** | Acquisition: `RecordSource`, `ImageAcquisition`, shared downloader (A1, A2), settings in `acquisition.configuration`. Replaces `DatasetLoader` | `test_inaturalist`, `test_lila`. New `test_acquisition`, with a Hypothesis test: for any mix of present, missing and withheld images, `records.csv` lists exactly the files on disk | P2; D9, D11 |
+| **U5** | `BundleExporter` base (A3); the export settings types in `bundle.configuration` | `test_onnx_bundle`, `test_ultralytics_bundle` | Before P7 |
+| **U6** | The CLI (5.5): `smartrodent/cli.py` with click; training commands call `training.pipelines` and the Ultralytics trainer (A4, D16). Delete the scripts and `Configurable`; update `dvc.yaml` `cmd` and `deps` and the README. Move `compute_oversampling` into curation, keeping its source snapshot. Replaces P9 | All `test_script_*`, `test_training_logging`, `test_script_conventions` become tests with click's `CliRunner`; `test_base` goes | **Last:** every other phase |
+| **U7** (D13; **absorbed by TR2**) | `ModelPublication` registers a version whose source is the run's `best_model/` folder (checkpoint, ONNX, config, cards) instead of logging a pickled model. Cards become run artifacts; `model_artifact_name` leaves `MlflowConfiguration`. Check the registration call against the installed MLflow. | `test_classifier_publication`, `test_classifier_champions`, `test_experiment_support`, `test_onnx_bundle`. New: no `mlflow.pytorch` model is logged; the version's source lists the checkpoint and the ONNX file; the bundle exports from such a version | P11 |
 
 ### 9.7 Decisions
 
@@ -970,6 +1207,38 @@ All four were decided on 2026-12-04.
 | D10 | Is `ComponentSpec` the one registry mechanism (names in configs, `module:attr` for new classes), with no decorator registry? | **Yes.** |
 | D11 | How does an acquisition config name its source: keep the `data.inaturalist` and `data.lila` sections, or use a `source: {name, parameters}` block like `detector`? | **`source` block.** The acquisition configs are rewritten in U4. |
 | D12 | Should U6 (one entry point) replace P9? | **Yes.** P9 and D5 are superseded. Command lines in `dvc.yaml` change in U6. |
+
+### 9.8 Training: classes merged or removed (D15-D17)
+
+Added after review on request: the lightning package held about 4,800 lines in 21 modules for one
+experiment flow. A study run of one classifier passed through ten classes: script → `StageStudy`
+(with a `Stage` descriptor) → `HyperparameterStudy` → `ClassifierConfiguration` →
+`ClassifierExperiment` (a `StageExperiment`) → `StageRunner` → `ClassifierTask`, beside
+`ModelPublication`, `ClassifierChampionRegistry` and `OnnxExporter`. After TR1 and TR2 the path is
+`pipelines.run_stage` → `Study` → `ClassifierStage` → `StageRunner` → `ClassifierTask`, beside
+`Tracking` and `ModelRegistry`.
+
+| # | Change | Evidence | Phase |
+| --- | --- | --- | --- |
+| L1 | `StageStudy` and `HyperparameterStudy` become one `Study` in `training.study` | `HyperparameterStudy` is a loop driven by a callback, and its only user is `StageStudy` (`training_studies.py:151`). The generality the study keeps is the one D16 asks for: the `Trainable` protocol over frameworks, not a callback layer inside one | TR1 |
+| L2 | Remove `StudyObjective` and `select_best_experiment` | `StudyObjective` is `Objective` plus a validation split; its `validate` (`hyperparameter_search.py:139-161`) repeats the checks in `Objective.select_best` (`experiment_results.py:38-61`). `select_best_experiment` has one caller (`hyperparameter_search.py:492`) and adds only an empty-list check. One `Objective.check(result, split)` serves both; the two call sites stay (section 4, "deliberately kept") | TR1 |
+| L3 | `ModelPublication` and `ClassifierChampionRegistry` become `mlops.ModelRegistry` | Both work on the MLflow registry and both set the champion alias: unconditionally for SupCon (`experiment_support.py:197`), after a score comparison for classifiers (`classifier_champions.py:117`). One class registers versions (from run files, D13) and owns all promotion | TR2 |
+| L4 | Remove `Stage` (`stages.py`) | It pairs a configuration class with an experiment class for the study (`stages.py:15-35`); the study takes the stage object instead | TR1 |
+| L5 | Remove `SupConData` | Used only by `SupConExperiment` (`supcon_training.py:28-40`); the classifier builds its loaders inline. Both stages build their own data | TR2 |
+| L6 | `StageExperiment`, `SupConExperiment` and `ClassifierExperiment` become `SupConStage` and `ClassifierStage` | `StageExperiment.run_with_result` (`stage_experiment.py:83-164`) mixes tracking, training, export, card and publication. Tracking, card and publication move to `mlops`, the order of steps to `pipelines`; what is left per stage is build, train, convert to ONNX. `_published_model` goes with the pickled model (D13) | TR2 |
+
+Net: `HyperparameterStudy`, `StudyObjective`, `Stage`, `SupConData` and the abstract
+`StageExperiment` go, and the two registry classes become one. The planned `TrainingMethod` base
+and its five subclasses are not built (D16).
+
+Checked and kept:
+
+- `TwoStagePlan` and the two-stage run stay apart: the plan validates every candidate before
+  anything trains. The run becomes `pipelines.run_two_stage`; the plan and result stay data.
+- Two stage classes, not one: SupCon and classifier differ in task, data and export.
+- The three result types describe different levels: a run, a study, a two-stage pipeline.
+- `StageRunner` and its private callbacks, `OnnxExporter`, the tasks and `search_space` (534 lines,
+  internal, carrying coupled tags) were not split further.
 
 ## Outside the requested scope
 
