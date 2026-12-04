@@ -1,10 +1,10 @@
-"""Export the registered classifier as a bundle for sentinel-rat-ml-pipeline (schema 1)."""
+"""Bundles for sentinel-rat-ml-pipeline (schema 1): shared description, Lightning export."""
 
 import ast
 import inspect
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 import onnx
@@ -64,6 +64,145 @@ def order_classes(names: Mapping[int, str], taxonomy: Mapping[str, Mapping]) -> 
     return [dict(taxonomy[names[index]]) for index in sorted(names)]
 
 
+def require_free_directory(directory: Path) -> None:
+    """Refuse to write a bundle into a directory that already holds something.
+
+    Args:
+        directory: Intended bundle directory.
+
+    Raises:
+        OnnxBundleError: The directory exists and is not empty.
+    """
+    if directory.exists() and any(directory.iterdir()):
+        raise OnnxBundleError(f"Output directory {directory} is not empty")
+
+
+def read_metadata(model: onnx.ModelProto) -> dict[str, str]:
+    """Read the ONNX metadata.
+
+    Args:
+        model: Loaded ONNX model.
+
+    Returns:
+        Metadata key to value.
+    """
+    return {prop.key: prop.value for prop in model.metadata_props}
+
+
+def read_names(model: onnx.ModelProto) -> dict[int, str]:
+    """Read the output index to label mapping from the ONNX metadata.
+
+    Args:
+        model: Loaded ONNX model.
+
+    Returns:
+        Output index to label.
+
+    Raises:
+        OnnxBundleError: The ``names`` metadata is missing or not a mapping.
+    """
+    metadata = read_metadata(model)
+    if "names" not in metadata:
+        raise OnnxBundleError("The ONNX file has no 'names' metadata")
+    try:
+        names = ast.literal_eval(metadata["names"])
+    except (ValueError, SyntaxError) as error:
+        raise OnnxBundleError(f"Unreadable 'names' metadata: {error}") from error
+    if not isinstance(names, dict):
+        raise OnnxBundleError("The 'names' metadata must be an index to label map")
+    return names
+
+
+def describe_graph(model: onnx.ModelProto) -> dict:
+    """Describe opsets, the single input and the single output of the graph.
+
+    Args:
+        model: Loaded ONNX model.
+
+    Returns:
+        The manifest's ``opsets``, ``input`` and ``output`` entries.
+
+    Raises:
+        OnnxBundleError: The graph does not have exactly one float32 input and output.
+    """
+    graph = model.graph
+    initializers = {tensor.name for tensor in graph.initializer}
+    inputs = [i for i in graph.input if i.name not in initializers]
+    if len(inputs) != 1 or len(graph.output) != 1:
+        raise OnnxBundleError("The graph must have exactly one input and output")
+    return {
+        "opsets": {(i.domain or "ai.onnx"): i.version for i in model.opset_import},
+        "input": _tensor(inputs[0]),
+        "output": {**_tensor(graph.output[0]), "score_semantics": "probabilities"},
+    }
+
+
+def describe_transforms(steps: Iterable[v2.Transform]) -> list[dict]:
+    """Write transforms as ordered torchvision v2 class names and arguments.
+
+    Args:
+        steps: Transforms in the order they are applied.
+
+    Returns:
+        The manifest's ``preprocessing`` entries.
+
+    Raises:
+        OnnxBundleError: A transform does not keep a constructor argument.
+    """
+    return [_step(step) for step in steps]
+
+
+def _tensor(value: onnx.ValueInfoProto) -> dict:
+    """Describe name, dtype and shape; dynamic axes become ``None``."""
+    tensor_type = value.type.tensor_type
+    if tensor_type.elem_type != onnx.TensorProto.FLOAT:
+        raise OnnxBundleError(f"Tensor {value.name!r} must be float32")
+    shape = [
+        dim.dim_value if dim.WhichOneof("value") == "dim_value" else None
+        for dim in tensor_type.shape.dim
+    ]
+    return {"name": value.name, "dtype": "float32", "shape": shape}
+
+
+def _step(step: v2.Transform) -> dict:
+    """Write one transform as its class name and constructor arguments.
+
+    Required constructor parameters become ``args``; defaulted ones become
+    ``kwargs`` when they differ from the default. Values are read from same-named attributes.
+    """
+    entry: dict = {"name": type(step).__name__}
+    args, kwargs = [], {}
+    parameters = inspect.signature(type(step).__init__).parameters
+    for name, parameter in parameters.items():
+        if name == "self":
+            continue
+        if not hasattr(step, name):
+            raise OnnxBundleError(
+                f"{type(step).__name__} keeps no attribute {name!r} to export"
+            )
+        value = _plain(getattr(step, name))
+        if parameter.default is inspect.Parameter.empty:
+            args.append(value)
+        elif value != parameter.default:
+            # An explicit None is written when the default is not None, so the
+            # consumer does not silently get the default.
+            kwargs[name] = value
+    if args:
+        entry["args"] = args
+    if kwargs:
+        entry["kwargs"] = kwargs
+    return entry
+
+
+def _plain(value):
+    """Convert torch dtypes and sequences into YAML-safe data."""
+    if isinstance(value, torch.dtype):
+        return str(value).removeprefix("torch.")
+    if isinstance(value, (list, tuple)):
+        return [_plain(item) for item in value]
+    return value
+
+
 class OnnxBundleExporter:
     """Write a bundle directory for one registered classifier version.
 
@@ -104,7 +243,7 @@ class OnnxBundleExporter:
             OnnxBundleError: Any precondition of the bundle is not met; nothing is
                 written in that case.
         """
-        self._require_free_output()
+        require_free_directory(self.output_directory)
         client = MlflowClient(
             tracking_uri=self.tracking_uri, registry_uri=self.tracking_uri
         )
@@ -124,8 +263,8 @@ class OnnxBundleExporter:
             "role": "classifier",
             "info": {"name": self.name, "version": version},
             "model_file": "model.onnx",
-            **self._graph_description(model),
-            "classes": order_classes(self._names(model), self.taxonomy),
+            **describe_graph(model),
+            "classes": order_classes(read_names(model), self.taxonomy),
             "preprocessing": self._preprocessing(files["config"]),
         }
 
@@ -137,13 +276,6 @@ class OnnxBundleExporter:
         (self.output_directory / "config.yaml").write_text(
             yaml.safe_dump(manifest, sort_keys=False), encoding="utf-8"
         )
-
-    def _require_free_output(self) -> None:
-        """Refuse to write into a directory that already holds something."""
-        if self.output_directory.exists() and any(self.output_directory.iterdir()):
-            raise OnnxBundleError(
-                f"Output directory {self.output_directory} is not empty"
-            )
 
     def _resolve(self, client: MlflowClient):
         """Return the explicit version, or the one behind the alias."""
@@ -196,50 +328,7 @@ class OnnxBundleExporter:
         return files
 
     @staticmethod
-    def _names(model: onnx.ModelProto) -> dict[int, str]:
-        """Read the output index to label mapping from the ONNX metadata."""
-        metadata = {prop.key: prop.value for prop in model.metadata_props}
-        if "names" not in metadata:
-            raise OnnxBundleError("The ONNX file has no 'names' metadata")
-        try:
-            names = ast.literal_eval(metadata["names"])
-        except (ValueError, SyntaxError) as error:
-            raise OnnxBundleError(f"Unreadable 'names' metadata: {error}") from error
-        if not isinstance(names, dict):
-            raise OnnxBundleError("The 'names' metadata must be an index to label map")
-        return names
-
-    @classmethod
-    def _graph_description(cls, model: onnx.ModelProto) -> dict:
-        """Describe opsets, the single input and the single output of the graph."""
-        graph = model.graph
-        initializers = {tensor.name for tensor in graph.initializer}
-        inputs = [i for i in graph.input if i.name not in initializers]
-        if len(inputs) != 1 or len(graph.output) != 1:
-            raise OnnxBundleError("The graph must have exactly one input and output")
-        return {
-            "opsets": {(i.domain or "ai.onnx"): i.version for i in model.opset_import},
-            "input": cls._tensor(inputs[0]),
-            "output": {
-                **cls._tensor(graph.output[0]),
-                "score_semantics": "probabilities",
-            },
-        }
-
-    @staticmethod
-    def _tensor(value: onnx.ValueInfoProto) -> dict:
-        """Describe name, dtype and shape; dynamic axes become ``None``."""
-        tensor_type = value.type.tensor_type
-        if tensor_type.elem_type != onnx.TensorProto.FLOAT:
-            raise OnnxBundleError(f"Tensor {value.name!r} must be float32")
-        shape = [
-            dim.dim_value if dim.WhichOneof("value") == "dim_value" else None
-            for dim in tensor_type.shape.dim
-        ]
-        return {"name": value.name, "dtype": "float32", "shape": shape}
-
-    @classmethod
-    def _preprocessing(cls, config_path: Path) -> list[dict]:
+    def _preprocessing(config_path: Path) -> list[dict]:
         """Describe the run's eval transform as ordered torchvision v2 steps."""
         transforms = yaml.safe_load(config_path.read_text(encoding="utf-8"))[
             "transforms"
@@ -247,44 +336,4 @@ class OnnxBundleExporter:
         settings = TransformSettings(
             image_size=transforms["image_size"], resize=transforms.get("resize", {})
         )
-        steps = ImageTransforms(settings).validation().transforms
-        return [cls._step(step) for step in steps]
-
-    @staticmethod
-    def _step(step: v2.Transform) -> dict:
-        """Write one transform as its class name and constructor arguments.
-
-        Required constructor parameters become ``args``; defaulted ones become
-        ``kwargs`` when they differ from the default. Values are read from same-named attributes.
-        """
-        entry: dict = {"name": type(step).__name__}
-        args, kwargs = [], {}
-        parameters = inspect.signature(type(step).__init__).parameters
-        for name, parameter in parameters.items():
-            if name == "self":
-                continue
-            if not hasattr(step, name):
-                raise OnnxBundleError(
-                    f"{type(step).__name__} keeps no attribute {name!r} to export"
-                )
-            value = _plain(getattr(step, name))
-            if parameter.default is inspect.Parameter.empty:
-                args.append(value)
-            elif value != parameter.default:
-                # An explicit None is written when the default is not None, so the
-                # consumer does not silently get the default.
-                kwargs[name] = value
-        if args:
-            entry["args"] = args
-        if kwargs:
-            entry["kwargs"] = kwargs
-        return entry
-
-
-def _plain(value):
-    """Convert torch dtypes and sequences into YAML-safe data."""
-    if isinstance(value, torch.dtype):
-        return str(value).removeprefix("torch.")
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    return value
+        return describe_transforms(ImageTransforms(settings).validation().transforms)

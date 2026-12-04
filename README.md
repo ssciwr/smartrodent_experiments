@@ -124,7 +124,8 @@ Import reusable APIs from `smartrodent` modules, not executable scripts.
 | [`two_stage_training.py`](src/smartrodent/two_stage_training.py) | `TwoStageConfiguration`, `TwoStagePlan`, `TwoStageExperiment`: a SupCon run or study, encoder selection, then a classifier run or study. |
 | [`experiment_support.py`](src/smartrodent/experiment_support.py), [`experiment_results.py`](src/smartrodent/experiment_results.py) | MLflow settings and model publication, and structured results (`ExperimentResult`, `Objective`). |
 | [`onnx_export.py`](src/smartrodent/onnx_export.py) | `OnnxExporter`: one Torch ONNX path for CE classifiers (probabilities) and SupCon encoders (features). |
-| [`onnx_bundle.py`](src/smartrodent/onnx_bundle.py) | `OnnxBundleExporter`, `OnnxBundleError`, `order_classes`: write the registered MLflow classifier as a `sentinel-rat-ml-pipeline` bundle (schema 1) with a per-class taxonomy. |
+| [`onnx_bundle.py`](src/smartrodent/onnx_bundle.py) | `OnnxBundleExporter`, `OnnxBundleError`, `order_classes`: write the registered MLflow classifier as a `sentinel-rat-ml-pipeline` bundle (schema 1) with a per-class taxonomy. Also the graph and preprocessing description both bundle exporters use. |
+| [`ultralytics_bundle.py`](src/smartrodent/ultralytics_bundle.py) | `UltralyticsBundleExporter`: export an Ultralytics classifier or detector `best.pt` as a bundle, with a generated model card. |
 | [`classifier_champions.py`](src/smartrodent/classifier_champions.py) | `ClassifierChampionRegistry`: provenance-aware historical comparison and promotion. |
 | [`model_card.py`](src/smartrodent/model_card.py) | Template loading, training-card population, YAML/Markdown rendering and writing. |
 | [`eval.py`](src/smartrodent/eval.py) | `EvaluationImages`, `FeatureExtractor(encoder, projector)`, `EvaluationFeatures`, `TsneComparison`: fixed-subset representation evaluation; the encoder is called directly. |
@@ -169,6 +170,7 @@ flowchart LR
         s_clf[train_classifier.py]
         s_two[train_two_stage.py]
         s_bundle[export_onnx_bundle.py]
+        s_ubundle[export_ultralytics_bundle.py]
     end
 
     subgraph lib["src/smartrodent/"]
@@ -183,6 +185,7 @@ flowchart LR
         training_studies
         two_stage_training
         onnx_bundle
+        ultralytics_bundle
         logging_setup
     end
 
@@ -205,6 +208,7 @@ flowchart LR
     s_two --> two_stage_training
     s_two --> logging_setup
     s_bundle --> onnx_bundle
+    s_ubundle --> ultralytics_bundle
 ```
 
 #### Data acquisition and preparation modules
@@ -261,7 +265,8 @@ and parsing), and the orchestration and stage modules also import
 `config_loading` and `components`. To keep the graph readable, those foundation edges are left
 out here. `hyperparameter_search` additionally imports `components`, and
 `stage_configurations` and `two_stage_training` import `logging_setup` for
-their `logging` section. `onnx_bundle` (which only imports `transforms`) is
+their `logging` section. `onnx_bundle` (which only imports `transforms`) and
+`ultralytics_bundle` (which only imports `onnx_bundle` and `model_card`) are
 not part of this graph.
 
 ```mermaid
@@ -809,6 +814,7 @@ directory before it runs; the device comes from `device` in the config.
 | Command | Workflow and reported output |
 | --- | --- |
 | `python scripts/export_onnx_bundle.py configs/export_onnx_bundle_srilanka.yaml` (or `export_onnx_bundle_inaturalist.yaml`) | Reads the registered CE classifier from MLflow (no training) and writes a new bundle directory for `sentinel-rat-ml-pipeline`; prints `Bundle written: <output_directory>`. Details under [Sharing ONNX exports](#sharing-onnx-exports). |
+| `python scripts/export_ultralytics_bundle.py configs/export_ultralytics_bundle.yaml` | Exports an Ultralytics classifier or detector `best.pt` to ONNX (no training) and writes a new bundle directory; prints `Bundle written: <output_directory>`. Details under [Bundles from Ultralytics checkpoints](#bundles-from-ultralytics-checkpoints). |
 
 ## Configuration guide
 
@@ -840,6 +846,7 @@ which use `task`, `train_kwargs`, `tune_kwargs`, and `export_kwargs`.
 | Ultralytics trainer | `task` (`detect`/`classify`), `model`, `dataset`, native `train_kwargs`/`export_kwargs`, optional `tune_kwargs` (`iterations`, `space`, real overrides), and optional wrapper-specific `mlflow` settings. |
 | Model cards | [`model_card_template.yaml`](configs/model_card_template.yaml): model, classes, validation, provenance, and editable narrative. |
 | ONNX bundle export | [`export_onnx_bundle_inaturalist.yaml`](configs/export_onnx_bundle_inaturalist.yaml), [`export_onnx_bundle_srilanka.yaml`](configs/export_onnx_bundle_srilanka.yaml): `tracking_uri`, `registered_model_name`, `alias` (default `champion`; ignored when `version` is set), optional `version`, `output_directory`, and `taxonomy` (label to `Taxon` fields). Read with plain `yaml.safe_load` and passed to `OnnxBundleExporter` as keyword arguments. |
+| Ultralytics bundle export | [`export_ultralytics_bundle.yaml`](configs/export_ultralytics_bundle.yaml): `checkpoint`, `model_card_template`, `output_directory`, `info` (`name`, `version`, `description`), `taxonomy` (classifiers only), and `confidence` (detectors only). Card templates: [`model_card_template_ultralytics_classifier.yaml`](configs/model_card_template_ultralytics_classifier.yaml), [`model_card_template_ultralytics_detector.yaml`](configs/model_card_template_ultralytics_detector.yaml). |
 
 ### Search tags and coupled values
 
@@ -1551,6 +1558,33 @@ single-experiment `run()` methods return `last.ckpt`; structured results expose
 best/last paths, best epoch/value, tracked metric/direction, validation identity,
 and tracking information.
 
+### Bundles from Ultralytics checkpoints
+
+`scripts/export_ultralytics_bundle.py` turns an Ultralytics `best.pt`
+(classifier or detector) into a bundle without MLflow:
+
+```bash
+python scripts/export_ultralytics_bundle.py configs/export_ultralytics_bundle.yaml
+```
+
+It exports a copy of the checkpoint, so the run folder is not touched, at the
+training image size. Detectors are exported with NMS built in (`nms=True`, IoU
+0.5), so the graph returns final `[batch, 300, 6]` rows; their required
+`confidence` setting is the minimum score it keeps. It is recorded in the model
+card and in the ONNX metadata `conf`, not in `config.yaml`, which the service
+reads strictly. The output directory must be new or empty, and an unmet
+precondition raises `OnnxBundleError` before anything is written. The bundle holds:
+
+- `model.onnx`: the export, with its `description` metadata (which names the
+  local training data) replaced by `info.description`.
+- `README.md`: the model card, generated from `model_card_template` with Hugging
+  Face front matter. The exporter fills the model, classes, validation metrics
+  and provenance (checkpoint name, SHA-256); everything else is your text.
+- `config.yaml`: the manifest. A classifier lists the `taxonomy` in output order
+  and resizes and center-crops. A detector lists its labels, declares
+  `box_coordinates: input_pixels` and stretches the image to the input size
+  (Ultralytics letterboxes; the effect on accuracy is not measured).
+
 ### Model cards and representation evaluation
 
 [`configs/model_card_template.yaml`](configs/model_card_template.yaml) supplies
@@ -1815,6 +1849,7 @@ weights and use substantial GPU resources; enable them intentionally.
 | Study refuses to start or resume | The `study_name` already exists without `load_if_exists: true`, or its stored search space, objective, direction, or encoder checksums differ. Use a new `study_name` and `output_directory`. |
 | Study ends with no completed trial | Inspect each trial's `state` and `error` in `study.yaml`; pruned and failed trials are never selected. |
 | `OnnxBundleError` from `export_onnx_bundle.py` | The output directory is not empty; the alias or version is not in the registry; the source run has no `best_model/best.onnx`, `best.model_card.md` or `config.yaml` (it was trained without `onnx_export` or tracking, or before `config.yaml` was logged to the run); or the `taxonomy` labels differ from the model's labels. Nothing is written in these cases. |
+| `OnnxBundleError` from `export_ultralytics_bundle.py` | The output directory is not empty, the task is not `classify` or `detect`, a detector has no `confidence`, or the `taxonomy` labels differ from the classifier's labels. Nothing is written in these cases. |
 | No validated winner or champion | Check validation configuration; training-only results are not validated candidates. |
 | Champion metadata rejected | Compare scorer/options, split identity, labels, direction, and revision; do not erase provenance simply to force promotion. |
 | DVC reports missing outputs or ignores a changed input | Compare the script's configured paths with declared `deps`/`outs` and listed code dependencies; current example configs and graph are not fully aligned. |
