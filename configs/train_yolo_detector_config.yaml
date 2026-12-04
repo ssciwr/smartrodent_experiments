@@ -8,38 +8,54 @@ mlflow: # optional; leave out to switch Ultralytics' MLflow integration off
   train_experiment_name: smartrodent-yolo-detector-training
   tune_experiment_name: smartrodent-yolo-detector-tuning
 train_kwargs: # YOLO.train; `project` and `optimizer` are required
-  epochs: 100
+  epochs: 30
   imgsz: 640
   batch: 24
+  nbs: 24 # equal to batch: no gradient accumulation, weight_decay applied as given
   device: 0
   workers: 20
-  patience: 25
-  optimizer: auto
+  seed: 42
+  optimizer: AdamW # "auto" would ignore lr0 and momentum
+  lr0: 0.0005
+  lrf: 0.002 # final LR as a fraction of lr0 (final_lr = lr0 * lrf), here 1e-6
+  momentum: 0.9 # AdamW beta1
+  weight_decay: 0.01
+  patience: 10
+  warmup_epochs: 0.0
   project: projects/smartrodent_experiments/training/yolo_detect # relative to the working directory (repo root under DVC); also the DVC output
-  name: full_data_detector_xl_with_recommended_defaults
+  name: full_data_detector_xl_supcon_equivalent
   exist_ok: true
   plots: true
   save: true
   val: true
+  # Augmentations: closest YOLO detection equivalents of the SupCon transforms.
+  # Contrast, blur, sharpness, grayscale, crop ratio and erasing have no detection
+  # argument. Mosaic, close_mosaic and translate keep their Ultralytics defaults.
+  fliplr: 0.2
+  flipud: 0.0
+  # Searched by tune_kwargs.space; these are the values of the first tuning iteration.
+  degrees: 15.0
+  perspective: 0.0002
+  scale: 0.4
+  hsv_h: 0.025
+  hsv_s: 0.25
+  hsv_v: 0.25
 export_kwargs: # YOLO.export; `format` is required
   format: onnx
 tune_kwargs: # YOLO.tune; unlisted arguments keep their train_kwargs value
-  iterations: 40
+  iterations: 75
   # Only real overrides of train_kwargs belong here (repeating a train value is an error).
   project: projects/smartrodent_experiments/tuning/yolo_detect # relative to the working directory (repo root under DVC); also the DVC output
+  name: full_data_detector_xl_augmentation_tuning
   epochs: 30
+  patience: 10
   save: false
   # Search space: each key is [min, max] (an optional third value is the mutation gain).
+  # Augmentation magnitudes only, as in the SupCon study; anything else stays fixed.
   space:
-    lr0: [1.0e-05, 0.01]
-    lrf: [0.01, 1.0]
-    momentum: [0.7, 0.98]
-    weight_decay: [0.0, 0.001]
-    box: [1.0, 20.0]
-    cls: [0.1, 4.0]
-    dfl: [0.4, 12.0]
-    translate: [0.0, 0.25]
-    scale: [0.0, 0.5]
-    fliplr: [0.0, 0.5]
-    mosaic: [0.0, 1.0]
-    close_mosaic: [0, 10]
+    degrees: [0.0, 30.0] # SupCon rotation
+    perspective: [0.0, 0.001] # SupCon perspective; YOLO's unit is a different one
+    scale: [0.0, 0.8] # zoom gain (+/-); roughly SupCon's crop range
+    hsv_h: [0.0, 0.1] # SupCon hue
+    hsv_s: [0.0, 0.5] # SupCon saturation
+    hsv_v: [0.0, 0.5] # SupCon brightness
