@@ -26,16 +26,7 @@ from classifier_task_test_support import (
 from torch.nn import functional as F
 from ultralytics.utils.export.engine import best_onnx_opset
 
-
-@pytest.fixture(autouse=True, scope="module")
-def bounded_cpu_threads():
-    """Keep short CPU runs fast and restore the caller's thread count."""
-    previous = torch.get_num_threads()
-    torch.set_num_threads(2)
-    try:
-        yield
-    finally:
-        torch.set_num_threads(previous)
+pytestmark = pytest.mark.usefixtures("bounded_cpu_threads")
 
 
 @pytest.fixture
@@ -54,7 +45,7 @@ def classifier(tmp_path, supcon):
 
 def _exporter():
     """Use the shared exporter with its default (simplified, static) settings."""
-    from smartrodent.onnx_export import OnnxExporter
+    from smartrodent.training.lightning.onnx_export import OnnxExporter
 
     return OnnxExporter({}, IMAGE_SIZE)
 
@@ -88,7 +79,7 @@ def test_encoder_export_matches_the_torch_encoder_features(supcon):
     """The SupCon checkpoint's encoder runs identically in ONNX Runtime."""
     path = _exporter().encoder(supcon.best_checkpoint)
 
-    from smartrodent.supcon_task import SupConTask
+    from smartrodent.training.lightning.supcon_task import SupConTask
 
     restored = SupConTask.load_from_checkpoint(
         supcon.best_checkpoint, map_location="cpu"
@@ -110,7 +101,7 @@ def test_classifier_export_matches_the_torch_probabilities(classifier):
     """The classifier file outputs class probabilities, not logits."""
     path = _exporter().classifier(classifier.best_checkpoint)
 
-    from smartrodent.classifier_task import ClassifierTask
+    from smartrodent.training.lightning.classifier_task import ClassifierTask
 
     restored = ClassifierTask.load_from_checkpoint(
         classifier.best_checkpoint, map_location="cpu"
@@ -133,8 +124,8 @@ def test_ultralytics_loads_the_classifier_file_and_predicts_the_torch_probabilit
     """At 32 px, the smallest multiple of the stride, ``YOLO(path.onnx)`` really predicts."""
     from ultralytics import YOLO
 
-    from smartrodent.classifier_task import ClassifierTask
-    from smartrodent.onnx_export import OnnxExporter
+    from smartrodent.training.lightning.classifier_task import ClassifierTask
+    from smartrodent.training.lightning.onnx_export import OnnxExporter
 
     size = 32
     path = OnnxExporter({}, size).classifier(classifier.best_checkpoint)

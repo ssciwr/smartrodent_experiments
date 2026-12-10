@@ -23,16 +23,7 @@ from hypothesis import example, given, settings
 from hypothesis import strategies as st
 from torch.nn import functional as F
 
-
-@pytest.fixture(autouse=True, scope="module")
-def bounded_cpu_threads():
-    """Keep short CPU runs fast and restore the caller's thread count."""
-    previous = torch.get_num_threads()
-    torch.set_num_threads(2)
-    try:
-        yield
-    finally:
-        torch.set_num_threads(previous)
+pytestmark = pytest.mark.usefixtures("bounded_cpu_threads")
 
 
 def _metric_rows(path: Path, name: str) -> list[float]:
@@ -43,8 +34,8 @@ def _metric_rows(path: Path, name: str) -> list[float]:
 
 def test_classifier_trains_and_restores_from_its_best_checkpoint(tmp_path):
     """The best checkpoint rebuilds the classifier once the encoder source is gone."""
-    from smartrodent.classifier_task import ClassifierTask
-    from smartrodent.experiment_results import Objective
+    from smartrodent.training.lightning.classifier_task import ClassifierTask
+    from smartrodent.training.types import Objective
 
     source = tmp_path / "original.pth"
     torch.manual_seed(3)
@@ -58,7 +49,8 @@ def test_classifier_trains_and_restores_from_its_best_checkpoint(tmp_path):
     assert not torch.equal(initial, task.encoder.linear.weight)
     assert result.best_checkpoint == artifacts.best_checkpoint
     assert result.best_checkpoint.exists() and result.last_checkpoint.exists()
-    assert result.objective == Objective("ce_loss_mean", "min") == task.objective
+    result_objective = Objective(result.tracked_metric, result.tracked_mode)
+    assert result_objective == Objective("ce_loss_mean", "min") == task.objective
     rows = _metric_rows(artifacts.metrics_csv, "ce_loss_mean")
     assert result.best_value == pytest.approx(min(rows))
     source.unlink()
@@ -73,8 +65,8 @@ def test_classifier_trains_and_restores_from_its_best_checkpoint(tmp_path):
 
 def test_classifier_starts_from_a_supcon_checkpoint_and_restores_without_it(tmp_path):
     """CE accepts a SupCon best.ckpt as encoder and later needs neither file."""
-    from smartrodent.classifier_task import ClassifierTask
-    from smartrodent.supcon_task import SupConTask
+    from smartrodent.training.lightning.classifier_task import ClassifierTask
+    from smartrodent.training.lightning.supcon_task import SupConTask
 
     _, supcon = train_supcon(tmp_path)
     task = classifier_task(encoder={"checkpoint": str(supcon.best_checkpoint)})
@@ -212,7 +204,7 @@ def _forced_prediction_task(class_shift: int):
     The test images are saturated in their class's color channel, so the channel
     means identify the true class; shift 0 is always right, shift 1 always wrong.
     """
-    from smartrodent.classifier_task import ClassifierTask
+    from smartrodent.training.lightning.classifier_task import ClassifierTask
 
     class Forced(ClassifierTask):
         def forward(self, images):

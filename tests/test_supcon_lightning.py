@@ -18,6 +18,8 @@ from pytorch_metric_learning.losses import SupConLoss
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
 
+pytestmark = pytest.mark.usefixtures("bounded_cpu_threads")
+
 
 class TinyEncoder(nn.Module):
     """Pool RGB channels and optionally initialize them from a local weights file."""
@@ -43,23 +45,12 @@ class TinyEncoder(nn.Module):
         return features
 
 
-@pytest.fixture(autouse=True, scope="module")
-def bounded_cpu_threads():
-    """Keep short CPU runs fast and restore the caller's thread count."""
-    previous = torch.get_num_threads()
-    torch.set_num_threads(2)
-    try:
-        yield
-    finally:
-        torch.set_num_threads(previous)
-
-
 def _build_data(
     root: Path, *, validation_counts=None, validation=True, **loader_options
 ):
     """Build class-folder splits; validation image counts per class are adjustable."""
-    from smartrodent.supcon_task import SupConData
-    from smartrodent.transforms import ImageTransforms, TransformSettings
+    from smartrodent.core.transforms import ImageTransforms, TransformSettings
+    from smartrodent.training.lightning.supcon_task import SupConData
 
     class_names = ("mouse", "rat", "shrew")
     counts = {
@@ -110,7 +101,7 @@ class BatchNormEncoder(nn.Module):
 
 def _task(*, lr=0.05, encoder="TinyEncoder", freeze=None, **encoder_parameters):
     """Construct the production task with a test encoder and plain SGD."""
-    from smartrodent.supcon_task import SupConTask
+    from smartrodent.training.lightning.supcon_task import SupConTask
 
     return SupConTask(
         encoder={"name": f"{__name__}:{encoder}", "parameters": encoder_parameters},
@@ -125,8 +116,8 @@ def _runner(
     output_directory, *, epochs=2, early_stopping=None, sanity_steps=2, **trainer
 ):
     """Use the real Lightning runner with quiet CPU settings and bounded epochs."""
-    from smartrodent.output_paths import RunArtifacts
-    from smartrodent.stage_runner import StageRunner
+    from smartrodent.core.output_paths import RunArtifacts
+    from smartrodent.training.lightning.stage_runner import StageRunner
 
     artifacts = RunArtifacts(output_directory)
     runner = StageRunner(
@@ -380,7 +371,7 @@ def test_best_supcon_checkpoint_restores_features_after_source_is_removed(
     data, tmp_path
 ):
     """Stored construction parameters suffice once checkpoint state is available."""
-    from smartrodent.supcon_task import SupConTask
+    from smartrodent.training.lightning.supcon_task import SupConTask
 
     original = tmp_path / "original.pth"
     torch.save(TinyEncoder().state_dict(), original)
@@ -556,8 +547,8 @@ def test_stage_runner_rejects_trainer_settings_it_owns(tmp_path, key):
 
 def test_stage_runner_requires_an_explicit_epoch_limit(tmp_path):
     """Lightning's silent 1000-epoch default is never used."""
-    from smartrodent.output_paths import RunArtifacts
-    from smartrodent.stage_runner import StageRunner
+    from smartrodent.core.output_paths import RunArtifacts
+    from smartrodent.training.lightning.stage_runner import StageRunner
 
     with pytest.raises(ValueError, match="max_epochs"):
         StageRunner(RunArtifacts(tmp_path), trainer={"accelerator": "cpu"})

@@ -5,12 +5,12 @@ import pytest
 import torch
 from PIL import Image
 
-from smartrodent.components import ComponentSpec
+from smartrodent.core.config.components import ComponentSpec
 
 
 def test_training_augmentations_run_in_order_and_leave_validation_deterministic():
     """An ordered crop and pad give the training image a border of black pixels."""
-    from smartrodent.transforms import ImageTransforms, TransformSettings
+    from smartrodent.core.transforms import ImageTransforms, TransformSettings
 
     transforms = ImageTransforms(
         TransformSettings(
@@ -34,8 +34,10 @@ def test_training_augmentations_run_in_order_and_leave_validation_deterministic(
 @pytest.fixture
 def optimization():
     """Use an SGD optimizer on a single trainable parameter."""
-    from smartrodent.experiment_results import Objective
-    from smartrodent.training_optimization import configure_optimizers
+    from smartrodent.training.lightning.training_optimization import (
+        configure_optimizers,
+    )
+    from smartrodent.training.types import Objective
 
     parameter = torch.nn.Parameter(torch.ones(1))
     spec = ComponentSpec("SGD", {"lr": 0.1})
@@ -58,7 +60,7 @@ def test_empty_scheduler_leaves_the_learning_rate_constant(optimization):
 
 def test_scheduler_phases_switch_at_the_configured_epoch(optimization):
     """Two warmup epochs lead into the next scheduler at the original rate."""
-    from smartrodent.training_optimization import SchedulerPhase
+    from smartrodent.training.lightning.training_optimization import SchedulerPhase
 
     configured = optimization(
         [
@@ -82,7 +84,7 @@ def test_scheduler_phases_switch_at_the_configured_epoch(optimization):
 
 def test_a_single_scheduler_can_advance_with_each_optimizer_step(optimization):
     """OneCycleLR uses Lightning's step cadence and changes rate between updates."""
-    from smartrodent.training_optimization import SchedulerPhase
+    from smartrodent.training.lightning.training_optimization import SchedulerPhase
 
     configured = optimization(
         [
@@ -102,7 +104,7 @@ def test_a_single_scheduler_can_advance_with_each_optimizer_step(optimization):
 
 def test_plateau_uses_the_objective_metric_and_direction(optimization):
     """A maximizing score keeps the original rate on an improvement."""
-    from smartrodent.training_optimization import SchedulerPhase
+    from smartrodent.training.lightning.training_optimization import SchedulerPhase
 
     configured = optimization(
         [SchedulerPhase("ReduceLROnPlateau", {"patience": 0, "factor": 0.5})]
@@ -119,7 +121,7 @@ def test_plateau_uses_the_objective_metric_and_direction(optimization):
 
 def test_plateau_cannot_be_part_of_a_scheduler_chain(optimization):
     """A metric-driven scheduler requires a single epoch-based phase."""
-    from smartrodent.training_optimization import SchedulerPhase
+    from smartrodent.training.lightning.training_optimization import SchedulerPhase
 
     with pytest.raises(ValueError, match="ReduceLROnPlateau"):
         optimization(
@@ -132,20 +134,18 @@ def test_plateau_cannot_be_part_of_a_scheduler_chain(optimization):
 
 def test_metric_specs_keep_the_legacy_comparison_definition():
     """A named scorer computes the requested statistic and keeps its registry identity."""
-    from smartrodent.metrics import ValidationMetrics
-
-    scores = ValidationMetrics(
-        {
-            "macro_f1": ComponentSpec(
-                "f1_score", {"average": "macro", "zero_division": 0}
-            )
-        }
+    from smartrodent.training.lightning.metrics import (
+        ValidationMetrics,
+        metric_identity,
     )
+
+    spec = ComponentSpec("f1_score", {"average": "macro", "zero_division": 0})
+    scores = ValidationMetrics({"macro_f1": spec})
     targets = np.array([0, 0, 1, 1])
     predictions = np.array([0, 0, 0, 1])
 
     assert scores.score(targets, predictions) == {"macro_f1": pytest.approx(11 / 15)}
-    assert scores.definition("macro_f1") == {
+    assert metric_identity(spec) == {
         "function": "f1_score",
         "average": "macro",
         "zero_division": 0,
@@ -155,7 +155,8 @@ def test_metric_specs_keep_the_legacy_comparison_definition():
 @pytest.mark.parametrize("alias", ["symbolic", "hard"])
 def test_run_artifact_paths_cannot_alias_dataset_files(tmp_path, alias):
     """The path supplied to the metrics writer is also protected by the input guard."""
-    from smartrodent.output_paths import RunArtifacts, validate_output_paths
+    from smartrodent.core.config.output_checks import validate_output_paths
+    from smartrodent.core.output_paths import RunArtifacts
 
     dataset = tmp_path / "train"
     dataset.mkdir()
@@ -196,7 +197,7 @@ def test_run_artifact_paths_cannot_alias_dataset_files(tmp_path, alias):
 )
 def test_invalid_scheduler_phase_layouts_are_rejected(optimization, phases, message):
     """Chains need epoch intervals and durations for all but the last phase."""
-    from smartrodent.training_optimization import SchedulerPhase
+    from smartrodent.training.lightning.training_optimization import SchedulerPhase
 
     configured = [
         SchedulerPhase(name, parameters, epochs=epochs, interval=interval)
@@ -208,7 +209,7 @@ def test_invalid_scheduler_phase_layouts_are_rejected(optimization, phases, mess
 
 def test_metric_options_cannot_shadow_the_registry_identity_key():
     """`function` names the scorer in published definitions, so it is reserved."""
-    from smartrodent.metrics import ValidationMetrics
+    from smartrodent.training.lightning.metrics import ValidationMetrics
 
     with pytest.raises(ValueError, match="reserved"):
         ValidationMetrics({"bad": ComponentSpec("f1_score", {"function": "x"})})
@@ -216,7 +217,7 @@ def test_metric_options_cannot_shadow_the_registry_identity_key():
 
 def test_a_scorer_that_does_not_return_a_scalar_is_rejected_before_training():
     """A confusion matrix is not a class-ID score."""
-    from smartrodent.metrics import ValidationMetrics
+    from smartrodent.training.lightning.metrics import ValidationMetrics
 
     with pytest.raises(ValueError, match="cannot score class IDs"):
         ValidationMetrics({"matrix": ComponentSpec("confusion_matrix")})
@@ -224,7 +225,7 @@ def test_a_scorer_that_does_not_return_a_scalar_is_rejected_before_training():
 
 def test_run_artifacts_list_enabled_files_and_expose_optional_ones_as_none(tmp_path):
     """Optional ONNX and native paths exist only when enabled."""
-    from smartrodent.output_paths import RunArtifacts
+    from smartrodent.core.output_paths import RunArtifacts
 
     plain = RunArtifacts(tmp_path)
     full = RunArtifacts(tmp_path, onnx=True, native=True)
@@ -235,9 +236,28 @@ def test_run_artifacts_list_enabled_files_and_expose_optional_ones_as_none(tmp_p
     assert set(plain.paths) < set(full.paths)
 
 
+def test_published_names_the_best_model_files_only(tmp_path):
+    """``published`` excludes last_checkpoint, metrics_csv and hparams_yaml (S6)."""
+    from smartrodent.core.output_paths import RunArtifacts
+
+    plain = RunArtifacts(tmp_path)
+    full = RunArtifacts(tmp_path, onnx=True, native=True)
+
+    assert set(plain.published) == {
+        plain.best_checkpoint,
+        plain.card_yaml,
+        plain.card_markdown,
+        plain.config,
+    }
+    assert (
+        full.onnx_model in full.published and full.native_checkpoint in full.published
+    )
+
+
 def test_overlapping_output_directories_are_rejected(tmp_path):
     """Nested stage directories could overwrite each other's artifacts."""
-    from smartrodent.output_paths import RunArtifacts, validate_output_paths
+    from smartrodent.core.config.output_checks import validate_output_paths
+    from smartrodent.core.output_paths import RunArtifacts
 
     runs = [RunArtifacts(tmp_path / "a"), RunArtifacts(tmp_path / "a" / "b")]
     with pytest.raises(ValueError, match="overlap"):
@@ -246,7 +266,8 @@ def test_overlapping_output_directories_are_rejected(tmp_path):
 
 def test_output_directory_inside_a_dataset_is_rejected(tmp_path):
     """Writers must stay outside the data they read."""
-    from smartrodent.output_paths import RunArtifacts, validate_output_paths
+    from smartrodent.core.config.output_checks import validate_output_paths
+    from smartrodent.core.output_paths import RunArtifacts
 
     with pytest.raises(ValueError, match="outside the input datasets"):
         validate_output_paths(
@@ -256,7 +277,8 @@ def test_output_directory_inside_a_dataset_is_rejected(tmp_path):
 
 def test_output_artifact_cannot_overwrite_a_source_file(tmp_path):
     """A named input file is protected from the stage's own artifacts."""
-    from smartrodent.output_paths import RunArtifacts, validate_output_paths
+    from smartrodent.core.config.output_checks import validate_output_paths
+    from smartrodent.core.output_paths import RunArtifacts
 
     artifacts = RunArtifacts(tmp_path / "run")
     with pytest.raises(ValueError, match="collides with source"):
@@ -265,7 +287,8 @@ def test_output_artifact_cannot_overwrite_a_source_file(tmp_path):
 
 def test_disjoint_outputs_pass_validation(tmp_path):
     """Sibling directories away from inputs are accepted."""
-    from smartrodent.output_paths import RunArtifacts, validate_output_paths
+    from smartrodent.core.config.output_checks import validate_output_paths
+    from smartrodent.core.output_paths import RunArtifacts
 
     validate_output_paths(
         [RunArtifacts(tmp_path / "a"), RunArtifacts(tmp_path / "b")],

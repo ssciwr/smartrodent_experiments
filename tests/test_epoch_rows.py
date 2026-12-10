@@ -5,7 +5,6 @@ import math
 from pathlib import Path
 
 import pytest
-import torch
 from classifier_task_test_support import (
     CLASS_NAMES,
     IMAGE_SIZE,
@@ -22,19 +21,10 @@ from classifier_task_test_support import (
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from smartrodent.classifier_task import ClassifierTask
-from smartrodent.supcon_task import SupConTask
+from smartrodent.training.lightning.classifier_task import ClassifierTask
+from smartrodent.training.lightning.supcon_task import SupConTask
 
-
-@pytest.fixture(autouse=True, scope="module")
-def bounded_cpu_threads():
-    """Keep short CPU runs fast and restore the caller's thread count."""
-    previous = torch.get_num_threads()
-    torch.set_num_threads(2)
-    try:
-        yield
-    finally:
-        torch.set_num_threads(previous)
+pytestmark = pytest.mark.usefixtures("bounded_cpu_threads")
 
 
 def _rows(path: Path) -> tuple[list[str], list[dict]]:
@@ -81,8 +71,8 @@ def _train_supcon(
     **trainer_options,
 ) -> Path:
     """Fit a tiny SupCon task (of ``task_class``) and return its metrics CSV."""
-    from smartrodent.supcon_task import SupConData, SupConTask
-    from smartrodent.transforms import ImageTransforms, TransformSettings
+    from smartrodent.core.transforms import ImageTransforms, TransformSettings
+    from smartrodent.training.lightning.supcon_task import SupConData, SupConTask
 
     train, validation = write_class_folders(directory)
     data = SupConData(
@@ -207,8 +197,8 @@ def test_sanity_check_before_training_does_not_disturb_the_epoch_rows(tmp_path, 
     ("task", "covered", "per_epoch"),
     [
         # 11 training samples per epoch; 2 batches of 4 source images per epoch.
-        ("classifier", lambda task: task._training_count, 11),
-        ("supcon", lambda task: len(task._training_losses), 2),
+        ("classifier", lambda task: task.training_sample_count, 11),
+        ("supcon", lambda task: task.training_batch_count, 2),
     ],
 )
 def test_logged_train_mean_covers_one_epoch_when_validation_skips_epochs(
@@ -232,7 +222,9 @@ def test_logged_train_mean_covers_one_epoch_when_validation_skips_epochs(
 
 def test_classifier_sanity_check_logs_no_train_metric_before_training(tmp_path):
     """The sanity pass has no training batches, so it must not log an empty mean (NaN)."""
-    recording, events = _recording(ClassifierTask, lambda task: task._training_count)
+    recording, events = _recording(
+        ClassifierTask, lambda task: task.training_sample_count
+    )
     _train_classifier(
         tmp_path, epochs=1, validate=True, sanity_steps=1, task_class=recording
     )

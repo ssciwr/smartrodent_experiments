@@ -11,7 +11,11 @@ from hypothesis import strategies as st
 from PIL import Image
 from torchvision.transforms.v2 import Compose, PILToTensor, ToDtype
 
-from smartrodent.datasets import ImageDataset, MultiViewImageDataset, collate_views
+from smartrodent.training.lightning.datasets import (
+    ImageDataset,
+    MultiViewImageDataset,
+    collate_views,
+)
 
 TO_TENSOR = Compose([PILToTensor(), ToDtype(torch.float32, scale=True)])
 
@@ -86,6 +90,29 @@ def test_missing_class_directory_is_reported(tmp_path):
 
     with pytest.raises(FileNotFoundError, match="rat"):
         ImageDataset(tmp_path, ["mouse", "rat"], TO_TENSOR)
+
+
+@pytest.mark.parametrize("suffix", [".jpeg", ".JPG", ".Jpg", ".jPG", ".PNG"])
+def test_default_extensions_include_jpeg_and_match_case_insensitively(tmp_path, suffix):
+    """B6: .jpeg and any case variant of a default extension must be indexed."""
+    directory = tmp_path / "mouse"
+    directory.mkdir()
+    Image.new("RGB", (8, 8)).save(directory / f"0{suffix}")
+
+    dataset = ImageDataset(tmp_path, ["mouse"])
+
+    assert len(dataset) == 1
+
+
+def test_unconfigured_extension_is_still_excluded(tmp_path):
+    """B6's case-insensitive match must not widen matching beyond img_extensions."""
+    directory = tmp_path / "mouse"
+    directory.mkdir()
+    Image.new("RGB", (8, 8)).save(directory / "0.gif")
+
+    dataset = ImageDataset(tmp_path, ["mouse"])
+
+    assert len(dataset) == 0
 
 
 def test_empty_class_is_indexed_with_zero_count(tmp_path):
