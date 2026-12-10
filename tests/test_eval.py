@@ -17,7 +17,7 @@ from hypothesis import strategies as st
 from PIL import Image
 from threadpoolctl import threadpool_limits
 
-from smartrodent.eval import (
+from smartrodent.evaluation.eval import (
     EvaluationFeatures,
     EvaluationImages,
     TsneComparison,
