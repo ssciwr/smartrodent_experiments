@@ -13,13 +13,13 @@ repos:
         args: [--fix]
       # Run the formatter.
       - id: ruff-format
-  # - repo: local
-  #   hooks:
-  #     # import-linter needs the project's own dependencies to build the import
-  #     # graph, so it runs against the activated venv rather than an isolated one.
-  #     - id: lint-imports
-  #       name: lint-imports (stem layering contracts)
-  #       entry: lint-imports
-  #       language: system
-  #       pass_filenames: false
-  #       files: ^(src/smartrodent/|pyproject\.toml$)
+  - repo: local
+    hooks:
+      # import-linter needs the project's own dependencies to build the import
+      # graph, so it runs against the activated venv rather than an isolated one.
+      - id: lint-imports
+        name: lint-imports (stem layering contracts)
+        entry: lint-imports
+        language: system
+        pass_filenames: false
+        files: ^(src/smartrodent/|pyproject\.toml$)
