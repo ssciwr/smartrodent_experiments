@@ -1,5 +1,5 @@
-# Metadata-only dataset partitioning, configured for scripts/split_dataset.py.
-# For optional train-only oversampling, run scripts/sample_training_dataset.py
+# Metadata-only dataset partitioning, configured for `smartrodent split`.
+# For optional train-only oversampling, run `smartrodent sample`
 # afterward with configs/training_dataset_sampler.yaml; sampling first distorts
 # evaluation.
 paths:

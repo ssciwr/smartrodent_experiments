@@ -6,7 +6,8 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from smartrodent.vlm_filter import OllamaBackend, VllmBackend, VLMFilter
+from smartrodent.curation.vlm_backends import OllamaBackend, VllmBackend
+from smartrodent.curation.vlm_filter import VLMFilter
 
 os.environ["VLLM_CONFIGURE_LOGGING"] = "0"
 os.environ.setdefault("VLLM_WORKER_MULTIPROC_METHOD", "spawn")

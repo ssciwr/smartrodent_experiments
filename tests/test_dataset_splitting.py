@@ -15,7 +15,10 @@ from hypothesis import given
 from hypothesis import strategies as st
 from pandas.testing import assert_frame_equal
 
-from smartrodent.dataset_splitting import DatasetSplitter, TrainingDatasetSampler
+from smartrodent.curation.dataset_splitting import (
+    DatasetSplitter,
+    TrainingDatasetSampler,
+)
 
 
 def make_records(group_sizes, group_column="source_group_id"):
@@ -255,7 +258,7 @@ def test_generated_observations_never_leak_or_lose_rows(group_sizes, seed):
     )
 
 
-def test_splitter_from_config_splits_with_the_configured_settings(tmp_path):
+def test_splitter_from_yaml_splits_with_the_configured_settings(tmp_path):
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         yaml.safe_dump(
@@ -271,7 +274,7 @@ def test_splitter_from_config_splits_with_the_configured_settings(tmp_path):
         )
     )
 
-    splitter = DatasetSplitter.from_config(config_path)
+    splitter = DatasetSplitter.from_yaml(config_path)
 
     assert split_counts(splitter, make_records([70, 20, 10])) == {
         "train": 70,
@@ -470,7 +473,7 @@ def test_a_rule_cannot_shrink_or_corrupt_the_training_rows(multiplier):
     assert_frame_equal(records, original)
 
 
-def test_sampler_from_config_resolves_its_rule_reference(tmp_path, monkeypatch):
+def test_sampler_from_yaml_resolves_its_rule_reference(tmp_path, monkeypatch):
     (tmp_path / "sampler_rules.py").write_text(
         "def double_mice(species, frame, all_frames):\n"
         "    return 2.0 if species == 'Mus musculus' else 1.0\n"
@@ -491,7 +494,7 @@ def test_sampler_from_config_resolves_its_rule_reference(tmp_path, monkeypatch):
         )
     )
 
-    sampler = TrainingDatasetSampler.from_config(config_path)
+    sampler = TrainingDatasetSampler.from_yaml(config_path)
     result = sampler.sample({"Mus musculus": make_split_records()})["Mus musculus"]
 
     assert (result["dataset_split"] == "train").sum() == 12
