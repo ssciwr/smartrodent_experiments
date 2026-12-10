@@ -1,6 +1,6 @@
 """Validation champions across classifier studies and successive MLflow invocations.
 
-The comparison rules of ``ClassifierChampionRegistry`` are tested directly against
+The comparison rules of ``ModelRegistry`` are tested directly against
 an isolated real SQLite registry."""
 
 import json
@@ -9,9 +9,9 @@ from dataclasses import replace
 import pytest
 from mlflow.exceptions import MlflowException
 
-from smartrodent.classifier_champions import ClassifierChampionRegistry
-from smartrodent.experiment_results import ExperimentResult
-from smartrodent.experiment_support import MlflowConfiguration
+from smartrodent.training.mlops.configuration import MlflowConfiguration
+from smartrodent.training.mlops.registry import ModelRegistry
+from smartrodent.training.types import TrainingResult
 
 METRIC = {"function": "balanced_accuracy_score"}
 CLASS_NAMES = ("rat", "mouse")
@@ -27,14 +27,14 @@ def registry(tracking_store):
         }
     )
     tracking_store.client.create_registered_model(tracking_store.registry_name)
-    return ClassifierChampionRegistry(
+    return ModelRegistry(
         configuration, METRIC, CLASS_NAMES, client=tracking_store.client
     )
 
 
 def _result(tmp_path, *, value, mode="max", validated=True, version=None):
     """Describe a completed classifier without training or checkpoint files."""
-    return ExperimentResult(
+    return TrainingResult(
         output_directory=tmp_path,
         last_checkpoint=tmp_path / "last.pt",
         best_checkpoint=tmp_path / "best.pt",
@@ -161,7 +161,7 @@ def test_unspecified_revision_rejects_a_champion_with_a_revision(registry, tmp_p
     previous = _register(
         registry, tmp_path, _result(tmp_path, value=0.1), champion=True
     )
-    unrevised = ClassifierChampionRegistry(
+    unrevised = ModelRegistry(
         replace(registry.configuration, dataset_revision=None),
         METRIC,
         CLASS_NAMES,

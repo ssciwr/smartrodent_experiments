@@ -16,7 +16,7 @@ from optuna.distributions import (
 )
 from study_test_support import load_tagged_yaml
 
-from smartrodent.search_space import SearchSpace, reject_search_tags
+from smartrodent.training.study.search_space import SearchSpace, reject_search_tags
 
 
 def _space(text: str, **kwargs):
