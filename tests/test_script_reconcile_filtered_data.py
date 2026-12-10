@@ -8,13 +8,14 @@ import pandas as pd
 import pytest
 import yaml
 from bundle_test_support import move_bundle, write_stage_config, write_stage_records
+from cli_test_support import invoke
 from hypothesis import given
 from hypothesis import strategies as st
 
-from scripts import (
-    reconcile_filtered_data,
-)
-from scripts.reconcile_filtered_data import main
+
+def main(config_path):
+    """Run the `reconcile` command, letting exceptions propagate like a direct call."""
+    return invoke("reconcile", config_path)
 
 
 @pytest.fixture
@@ -90,6 +91,20 @@ def test_reconciliation_records_human_decisions_and_preserves_originals(
     assert (tmp_path / "corrected" / config.name).read_bytes() == config.read_bytes()
 
 
+def test_reconcile_does_not_copy_a_config_already_in_the_output_directory(
+    tmp_path, reconciliation
+):
+    """Rerunning from the snapshotted config in place must not fail or no-op oddly."""
+    config, _ = reconciliation
+    output_root = tmp_path / "corrected"
+    in_place_config = output_root / config.name
+    in_place_config.write_bytes(config.read_bytes())
+
+    main(in_place_config)
+
+    assert in_place_config.read_bytes() == config.read_bytes()
+
+
 def test_image_moved_between_partitions_is_recorded(tmp_path, reconciliation):
     """A human moving a rejected image into kept is the correction to record."""
     config, originals = reconciliation
@@ -107,15 +122,47 @@ def test_image_moved_between_partitions_is_recorded(tmp_path, reconciliation):
 
 
 @pytest.mark.parametrize("subdir", ["kept", "rejected"])
-def test_empty_partition_is_rejected(tmp_path, reconciliation, subdir):
+def test_empty_materialized_partition_is_allowed(tmp_path, reconciliation, subdir):
+    """An empty materialized directory is consistent, not an error (D6)."""
     config, _ = reconciliation
     image = (
         tmp_path / "corrected" / subdir / "mouse" / "imgs" / f"{subdir}_selected.jpg"
     )
     image.unlink()
 
-    with pytest.raises(ValueError, match=f"Nothing {subdir}"):
-        main(config)
+    main(config)
+
+    corrected = pd.read_csv(
+        tmp_path / "corrected" / subdir / "mouse" / "records_corrected.csv",
+        index_col=0,
+    )
+    assert corrected.empty
+
+
+@pytest.mark.parametrize("suffix", [".JPG", ".Jpg", ".jPG"])
+def test_materialized_image_suffix_is_matched_case_insensitively(
+    tmp_path, reconciliation, suffix
+):
+    """B1: allowed_suffixes match regardless of the materialized file's case."""
+    config, originals = reconciliation
+    omitted = Path(originals["kept"].loc[1, "image_path"])
+    renamed = omitted.with_suffix(suffix)
+    omitted.rename(renamed)
+    original_source = tmp_path / "original" / "kept" / "mouse" / "records.csv"
+    original = pd.read_csv(original_source)
+    original.loc[1, "image_path"] = str(renamed)
+    original.to_csv(original_source, index=False)
+    (tmp_path / "corrected" / "kept" / "mouse" / "imgs" / renamed.name).symlink_to(
+        renamed
+    )
+
+    main(config)
+
+    corrected = pd.read_csv(
+        tmp_path / "corrected" / "kept" / "mouse" / "records_corrected.csv",
+        index_col=0,
+    )
+    assert renamed.name in {Path(path).name for path in corrected["image_path"]}
 
 
 def test_image_in_multiple_subdirs_is_rejected(tmp_path, reconciliation):
@@ -211,6 +258,117 @@ def test_reconciliation_preserves_original_associations(rows):
             main(config)
 
 
+def test_missing_association_column_raises_key_error(tmp_path, reconciliation):
+    """B3: a missing id/photo.id/image_path column is a KeyError, not a silent pass."""
+    config, _ = reconciliation
+    records_path = tmp_path / "original" / "kept" / "mouse" / "records.csv"
+    records = pd.read_csv(records_path)
+    records = records.drop(columns=["photo.id"])
+    records.to_csv(records_path, index=False)
+
+    with pytest.raises(KeyError, match="photo.id"):
+        main(config)
+
+
+def test_nan_id_on_untouched_tree_does_not_raise(tmp_path, reconciliation):
+    """B3 regression: a NaN id on a materialized row must not trip the old tuple-set comparison."""
+    config, _ = reconciliation
+    records_path = tmp_path / "original" / "kept" / "mouse" / "records.csv"
+    records = pd.read_csv(records_path)
+    records["id"] = records["id"].astype(float)
+    records.loc[0, "id"] = float("nan")
+    records.to_csv(records_path, index=False)
+
+    main(config)
+
+    corrected = pd.read_csv(
+        tmp_path / "corrected" / "kept" / "mouse" / "records_corrected.csv",
+        index_col=0,
+    )
+    assert len(corrected) == 1
+
+
+@given(
+    st.lists(
+        st.tuples(
+            st.one_of(st.none(), st.integers(min_value=1, max_value=1_000_000)),
+            st.one_of(st.none(), st.integers(min_value=1, max_value=1_000_000)),
+            st.sampled_from(["mouse_1.jpg", "mouse_2.jpg", "mouse_3.jpg"]),
+        ),
+        min_size=1,
+        max_size=10,
+    )
+)
+def test_reconciliation_tolerates_missing_ids_on_untouched_tree(rows):
+    """Hypothesis: optional-missing id/photo.id values never trip the NaN pitfall."""
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        source = root / "original" / "kept" / "mouse"
+        destination = root / "corrected" / "kept" / "mouse" / "imgs"
+        source.mkdir(parents=True)
+        destination.mkdir(parents=True)
+
+        image_root = root / "images"
+        image_root.mkdir()
+        image_paths = {}
+        for image_name in {row[2] for row in rows}:
+            image = image_root / image_name
+            image.write_bytes(b"image")
+            image_paths[image_name] = str(image.resolve())
+
+        original = pd.DataFrame(
+            [(row[0], row[1], image_paths[row[2]]) for row in rows],
+            columns=["id", "photo.id", "image_path"],
+        )
+        original.to_csv(source / "records.csv", index=False)
+
+        for image_name in image_paths.values():
+            (destination / Path(image_name).name).symlink_to(image_name)
+
+        config = root / "reconcile.yaml"
+        config.write_text(
+            yaml.safe_dump(
+                {
+                    "input_directory": str(root / "original"),
+                    "output_directory": str(root / "corrected"),
+                    "relevant_subdirs": ["kept"],
+                    "output_columns": ["kept_human"],
+                    "allowed_suffixes": [".jpg"],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        main(config)
+
+        corrected = pd.read_csv(
+            destination.parent / "records_corrected.csv", index_col=0
+        )
+        assert len(corrected) == len(rows)
+
+
+def test_unknown_key_is_rejected(reconciliation):
+    """D2: a mistyped key must fail loudly, not silently ignored."""
+    config, _ = reconciliation
+    document = yaml.safe_load(config.read_text(encoding="utf-8"))
+    document["relevent_subdirs"] = document["relevant_subdirs"]
+    config.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="relevent_subdirs"):
+        main(config)
+
+
+def test_mismatched_subdirs_and_output_columns_are_rejected(reconciliation):
+    """relevant_subdirs and output_columns must name the same number of partitions."""
+    config, _ = reconciliation
+    document = yaml.safe_load(config.read_text(encoding="utf-8"))
+    document["output_columns"] = document["output_columns"][:1]
+    config.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="same number of items"):
+        main(config)
+
+
 def test_reconciliation_preserves_shared_root_paths_after_bundle_move(bundle, tmp_path):
     """Human decisions compare original identities but keep portable CSV strings."""
     dataset_root, records_by_species = bundle
@@ -239,7 +397,7 @@ def test_reconciliation_preserves_shared_root_paths_after_bundle_move(bundle, tm
         },
     )
 
-    reconcile_filtered_data.main(config)
+    main(config)
 
     for partition, selection in (("kept", slice(0, 5)), ("rejected", slice(5, 6))):
         for species, original in records_by_species.items():

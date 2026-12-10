@@ -5,8 +5,6 @@ saved with the fields a training run stores: no training and no downloads.
 """
 
 import hashlib
-import runpy
-import sys
 from copy import deepcopy
 from pathlib import Path
 
@@ -24,8 +22,8 @@ from ultralytics import YOLO
 from ultralytics.data.augment import classify_transforms
 from ultralytics.nn.tasks import ClassificationModel, DetectionModel, SegmentationModel
 
-from smartrodent.onnx_bundle import OnnxBundleError
-from smartrodent.ultralytics_bundle import UltralyticsBundleExporter
+from smartrodent.bundle.base import OnnxBundleError
+from smartrodent.bundle.ultralytics_bundle import UltralyticsBundleExporter
 
 IMAGE_SIZE = 64
 CLASS_NAMES = ("mouse", "rat", "shrew")
@@ -342,9 +340,11 @@ def test_a_non_empty_output_directory_is_left_alone(classifier, tmp_path):
     assert _snapshot(target) == {Path("keep.txt"): b"x"}
 
 
-def test_the_script_writes_the_bundle_its_configuration_describes(
-    classifier, tmp_path, monkeypatch, capsys
+def test_export_ultralytics_command_writes_the_bundle_its_configuration_describes(
+    classifier, tmp_path
 ):
+    from cli_test_support import invoke
+
     configuration = tmp_path / "export.yaml"
     configuration.write_text(
         yaml.safe_dump(
@@ -358,10 +358,9 @@ def test_the_script_writes_the_bundle_its_configuration_describes(
         ),
         encoding="utf-8",
     )
-    script = Path("scripts/export_ultralytics_bundle.py")
-    monkeypatch.setattr(sys, "argv", [str(script), str(configuration)])
 
-    runpy.run_path(str(script), run_name="__main__")
+    result = invoke("export-ultralytics", configuration)
 
+    assert result.exit_code == 0
     assert _manifest(tmp_path / "scripted")["info"] == INFO
-    assert f"Bundle written: {tmp_path / 'scripted'}" in capsys.readouterr().out
+    assert f"Bundle written: {tmp_path / 'scripted'}" in result.output

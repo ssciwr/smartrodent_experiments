@@ -1,4 +1,4 @@
-"""Entry-point behavior of the three training scripts on tiny CPU documents."""
+"""Entry-point behavior of the three training commands on tiny CPU documents."""
 
 import os
 import subprocess
@@ -13,15 +13,13 @@ from classifier_task_test_support import (
     train_supcon,
 )
 
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
-
-def _run(script: str, document: dict, tmp_path: Path) -> str:
-    """Run one script on a document and return its output."""
-    path = tmp_path / f"{script}.yaml"
+def _run(command: str, document: dict, tmp_path: Path) -> str:
+    """Run one CLI command on a document and return its output."""
+    path = tmp_path / f"{command}.yaml"
     path.write_text(yaml.safe_dump(document))
     result = subprocess.run(
-        [sys.executable, str(SCRIPTS / f"{script}.py"), str(path)],
+        [sys.executable, "-m", "smartrodent.cli", command, str(path)],
         check=False,
         capture_output=True,
         text=True,
@@ -38,32 +36,32 @@ def _run(script: str, document: dict, tmp_path: Path) -> str:
     return result.stdout
 
 
-def test_supcon_script_trains_and_writes_checkpoints(tmp_path):
-    """The script runs a CPU epoch and leaves best and last checkpoints."""
+def test_train_supcon_trains_and_writes_checkpoints(tmp_path):
+    """The command runs a CPU epoch and leaves best and last checkpoints."""
     document = supcon_document(tmp_path)
-    output = _run("train_supcon", document, tmp_path)
+    output = _run("train-supcon", document, tmp_path)
 
     assert "Final checkpoint:" in output
     directory = Path(document["output_directory"])
     assert (directory / "best.ckpt").is_file() and (directory / "last.ckpt").is_file()
 
 
-def test_classifier_script_trains_on_a_supcon_checkpoint(tmp_path):
-    """The classifier script restores its encoder from a SupCon best.ckpt."""
+def test_train_classifier_trains_on_a_supcon_checkpoint(tmp_path):
+    """The classifier command restores its encoder from a SupCon best.ckpt."""
     supcon = train_supcon(tmp_path)[1]
     document = classifier_document(
         tmp_path, encoder={"checkpoint": str(supcon.best_checkpoint)}
     )
-    output = _run("train_classifier", document, tmp_path)
+    output = _run("train-classifier", document, tmp_path)
 
     assert "Final checkpoint:" in output
     assert (Path(document["output_directory"]) / "best.ckpt").is_file()
 
 
-def test_two_stage_script_runs_the_pipeline(tmp_path):
+def test_train_two_stage_runs_the_pipeline(tmp_path):
     """Both stages run and the pipeline reports the selected classifier."""
     document = pipeline_document(tmp_path)
-    output = _run("train_two_stage", document, tmp_path)
+    output = _run("train-two-stage", document, tmp_path)
 
     assert "Selected classifier checkpoint:" in output
     root = Path(document["output_directory"])

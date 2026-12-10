@@ -1,9 +1,9 @@
-"""Per-species downsampling through the script's entry point."""
+"""Per-species downsampling through the `downsample` CLI command."""
 
 import pandas as pd
+import pytest
 import yaml
-
-from scripts.downsample_dataset import main
+from cli_test_support import invoke
 
 
 def write_records(root, species, n):
@@ -30,8 +30,9 @@ def test_caps_large_classes_and_keeps_small_ones(tmp_path):
         )
     )
 
-    main(config_path)
+    result = invoke("downsample", config_path)
 
+    assert result.exit_code == 0
     out = tmp_path / "output"
     sampled = pd.read_csv(out / "Rattus rattus" / "records.csv")
     assert len(sampled) == 10 and sampled["id"].is_monotonic_increasing
@@ -39,3 +40,21 @@ def test_caps_large_classes_and_keeps_small_ones(tmp_path):
         pd.read_csv(out / "Mus musculus" / "records.csv"), small
     )
     assert (out / config_path.name).read_bytes() == config_path.read_bytes()
+
+
+def test_unknown_key_is_rejected(tmp_path):
+    """D2: a mistyped key must fail loudly, not silently ignored."""
+    config_path = tmp_path / "downsample.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "input_dir": str(tmp_path / "input"),
+                "output_directory": str(tmp_path / "output"),
+                "max_images_per_class": 10,
+                "max_imags_per_class": 10,
+            }
+        )
+    )
+
+    with pytest.raises(ValueError, match="max_imags_per_class"):
+        invoke("downsample", config_path)
