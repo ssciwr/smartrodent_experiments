@@ -1,5 +1,5 @@
-# Standalone Ultralytics classifier: scripts/train_yolo.py trains and exports it,
-# scripts/tune_yolo.py runs YOLO.tune on it. Keys are passed to Ultralytics under their own names.
+# Standalone Ultralytics classifier: `smartrodent train-yolo` trains and exports it,
+# `smartrodent tune-yolo` runs YOLO.tune on it. Keys are passed to Ultralytics under their own names.
 task: classify # detect | classify
 model: yolo26x-cls.pt
 dataset: /export/data/hmack/smartrodent/stage8_yolo_classifier_srilanka # root holding train/ (and val/, test/)
