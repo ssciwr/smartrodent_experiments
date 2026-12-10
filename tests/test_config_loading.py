@@ -3,7 +3,7 @@
 import pytest
 import yaml
 
-from smartrodent import config_loading
+from smartrodent.core.config import loading as config_loading
 
 
 def test_tagged_files_load_like_tagged_text(tmp_path):

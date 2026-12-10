@@ -7,11 +7,12 @@ import yaml
 from hypothesis import given
 from hypothesis import strategies as st
 
-from smartrodent.model_card import (
+from smartrodent.core.model_card import (
     load_card_template,
     render_model_card,
     write_model_card,
 )
+from smartrodent.core.output_paths import RunArtifacts
 
 
 def test_yaml_and_markdown_files(tmp_path):
@@ -22,7 +23,7 @@ def test_yaml_and_markdown_files(tmp_path):
     card["validation"]["metrics"] = {"accuracy": 0.8}
     card["intended_use"] = "Use **only** on camera traps."
     card["notes"] = ["First note", "Second note"]
-    yaml_path, markdown_path = write_model_card(card, tmp_path / "best.pt")
+    yaml_path, markdown_path = write_model_card(card, RunArtifacts(tmp_path))
     assert yaml.safe_load(yaml_path.read_text()) == card
     markdown = markdown_path.read_text()
     assert markdown == render_model_card(card)

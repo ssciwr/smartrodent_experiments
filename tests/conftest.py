@@ -10,7 +10,10 @@ import logging
 import os
 
 import pytest
+import torch
 from PIL import Image
+
+from smartrodent.core.logging_setup import THIRD_PARTY_LOGGERS
 
 # The suite is CPU-only, as in CI. Torch's optimizer step initializes CUDA whenever a
 # GPU is visible, even for CPU tensors, so hide it for every test and subprocess.
@@ -23,6 +26,22 @@ pytest_plugins = [
     "http_test_support",
     "study_test_support",
 ]
+
+
+@pytest.fixture(scope="module")
+def bounded_cpu_threads():
+    """Keep short CPU runs fast and restore the caller's thread count.
+
+    Not autouse here: a module opts in with
+    ``pytestmark = pytest.mark.usefixtures("bounded_cpu_threads")``, exactly
+    the training-heavy modules that used to define this fixture themselves.
+    """
+    previous = torch.get_num_threads()
+    torch.set_num_threads(2)
+    try:
+        yield
+    finally:
+        torch.set_num_threads(previous)
 
 
 @pytest.fixture
@@ -44,13 +63,7 @@ def images(tmp_path):
 def package_logger():
     """The ``smartrodent`` logger; it and the third-party loggers that entry points
     configure are restored afterwards, as is Python's warnings capture."""
-    names = (
-        "smartrodent",
-        "lightning.pytorch",
-        "lightning.fabric",
-        "pytorch_lightning",
-        "py.warnings",
-    )
+    names = ("smartrodent", *THIRD_PARTY_LOGGERS)
     saved = {
         name: (
             list(logging.getLogger(name).handlers),
