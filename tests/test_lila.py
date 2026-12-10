@@ -1,8 +1,4 @@
-"""LILA record selection against a fake LILA server.
-
-Downloading images is `ImageAcquisition`'s responsibility, covered in
-`test_acquisition.py`; this file only covers `LilaSource.retrieve`.
-"""
+"""LILA record selection and downloading against a fake LILA server."""
 
 import io
 import json
@@ -12,11 +8,14 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 import pytest
+import requests
+import yaml
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from smartrodent.acquisition.sources import LilaSource
+from smartrodent.lila import LilaDataset
 
+JPEG = b"\xff\xd8\xff fake jpeg"
 TAXONOMY = {
     "ship rat": {
         "scientific_name": "rattus rattus",
@@ -34,10 +33,10 @@ TAXONOMY = {
 
 
 class FakeLila:
-    """Fake LILA index, taxonomy and metadata zips; unknown paths 404.
+    """Fake LILA index, taxonomy, metadata zips and image bucket; unknown paths 404.
 
     It answers a real local HTTP server, so downloads go through the retrying
-    session. `errors` maps a path to a status, or to a list of statuses used one
+    session. ``errors`` maps a path to a status, or to a list of statuses used one
     per request before the file is served.
     """
 
@@ -66,6 +65,8 @@ class FakeLila:
             for json_name in json_names or [f"{short}.json"]:
                 zipped.writestr(json_name, json.dumps(metadata))
         self.files[metadata_path] = archive.getvalue()
+        for image in metadata["images"]:
+            self.files[f"/bucket/{short}/{image['file_name']}"] = JPEG
         self.files["/lila/index.csv"] = (
             pd.DataFrame(self.index).to_csv(index=False).encode()
         )
@@ -74,7 +75,7 @@ class FakeLila:
         )
 
     def respond(self, path):
-        """Answer one request for `path` with its scripted error or its file."""
+        """Answer one request for ``path`` with its scripted error or its file."""
         self.requested.append(path)
         error = self.errors.get(path)
         if isinstance(error, list) and error:
@@ -121,17 +122,21 @@ def alpha_metadata():
 
 
 def make(lila, root, datasets, classes, max_img_num=2500):
-    return LilaSource(
-        output_path=root / "lila",
-        classes=classes,
-        datasets=datasets,
-        allowed_licenses=["cdla"],
-        index_url=lila.index_url,
-        taxonomy_url=lila.taxonomy_url,
+    return LilaDataset(
+        root / "lila",
+        datasets,
+        classes,
+        ["cdla"],
+        lila.index_url,
+        lila.taxonomy_url,
         max_img_num=max_img_num,
         max_retries=2,
         backoff_factor=0,
     )
+
+
+def records(dataset, class_name):
+    return pd.read_csv(dataset.output_path / class_name / "records.csv")
 
 
 @pytest.fixture
@@ -153,15 +158,17 @@ def alpha(tmp_path, lila):
 
 
 def test_most_specific_class_wins_and_multi_class_images_go_to_each(alpha):
+    alpha.retrieve_records()
+
     def ids(class_name):
-        return {p.split("/")[1] for p in alpha.retrieve(class_name)["photo.id"]}
+        return {p.split("/")[1] for p in records(alpha, class_name)["photo.id"]}
 
     assert ids("Rattus rattus") == {"a1", "a2", "a4"}
     assert ids("Rattus") == {"a3"}
     assert ids("Felis catus") == {"a4"}
     assert ids("empty") == {"a5"}
-    cat = alpha.retrieve("Felis catus").iloc[0]
-    rat = alpha.retrieve("Rattus rattus").set_index("photo.id").loc["Alpha Traps/a4"]
+    cat = records(alpha, "Felis catus").iloc[0]
+    rat = records(alpha, "Rattus rattus").set_index("photo.id").loc["Alpha Traps/a4"]
     assert json.loads(cat["bbox"]) == [[1, 2, 3, 4]]
     assert json.loads(rat["bbox"]) == [[5, 6, 7, 8]]
     assert cat["id"] == rat["id"] == "Alpha Traps/s3"
@@ -171,10 +178,12 @@ def test_genus_class_collects_species_labels_when_species_is_not_configured(
     tmp_path, lila
 ):
     lila.add("Alpha Traps", "alpha", alpha_metadata())
-    source = make(lila, tmp_path, {"Alpha Traps": "cdla"}, ["Rattus", "Mus musculus"])
+    dataset = make(lila, tmp_path, {"Alpha Traps": "cdla"}, ["Rattus", "Mus musculus"])
 
-    assert len(source.retrieve("Rattus")) == 4
-    assert source.retrieve("Mus musculus").empty
+    dataset.retrieve_records()
+
+    assert len(records(dataset, "Rattus")) == 4
+    assert records(dataset, "Mus musculus").empty
 
 
 def test_disallowed_license_and_empty_datasets(tmp_path, lila):
@@ -183,69 +192,103 @@ def test_disallowed_license_and_empty_datasets(tmp_path, lila):
     lila.add(
         "Gamma Traps", "gamma", {"categories": [], "images": [], "annotations": []}
     )
-    source = make(
+    dataset = make(
         lila,
         tmp_path,
         {"Alpha Traps": "cdla", "Beta Traps": "secret", "Gamma Traps": "cdla"},
         ["Rattus rattus"],
     )
 
-    records = source.retrieve("Rattus rattus")
+    dataset.retrieve_records()
 
-    assert set(records["dataset"]) == {"Alpha Traps"}
+    assert set(records(dataset, "Rattus rattus")["dataset"]) == {"Alpha Traps"}
     assert "/lila/beta.json.zip" not in lila.requested
 
 
-def test_metadata_is_fetched_once_per_dataset_regardless_of_classes_retrieved(
-    alpha, lila
-):
-    """Retrieving every class must not re-parse the same metadata zip per class."""
-    for class_name in alpha.classes:
-        alpha.retrieve(class_name)
+def test_reruns_keep_existing_records_and_use_the_cache(alpha, lila):
+    alpha.retrieve_records()
+    (alpha.output_path / "Felis catus" / "records.csv").unlink()
+    pd.DataFrame({"id": ["kept"]}).to_csv(
+        alpha.output_path / "Rattus" / "records.csv", index=False
+    )
+    lila.requested.clear()
 
-    assert lila.requested.count("/lila/alpha.json.zip") == 1
+    alpha.retrieve_records()
+    alpha.retrieve_records()
 
-
-def test_close_closes_the_session(alpha):
-    alpha.close()
-
-    with pytest.raises(Exception):  # noqa: B017 - requests raises after close
-        alpha.session.get("http://127.0.0.1:1")
-
-
-def test_retrieve_rejects_a_name_outside_the_configured_classes(alpha):
-    with pytest.raises(ValueError, match="Unconfigured Class"):
-        alpha.retrieve("Unconfigured Class")
+    assert lila.requested == []
+    assert len(records(alpha, "Felis catus")) == 1
+    assert records(alpha, "Rattus")["id"].tolist() == ["kept"]
 
 
-def test_image_url_and_image_file_columns_are_present(alpha):
-    records = alpha.retrieve("Rattus rattus")
+def test_download_drops_withheld_images_and_reuses_existing_ones(alpha, lila):
+    del lila.files["/bucket/alpha/cam1/a2.jpg"]  # withheld by LILA
 
-    assert records["image_url"].str.contains("/bucket/alpha/").all()
-    assert records["image_file"].str.startswith("alpha_").all()
+    alpha.download()
+
+    rats = records(alpha, "Rattus rattus")
+    assert {p.split("/")[1] for p in rats["photo.id"]} == {"a1", "a4"}
+    assert rats["image_path"].iloc[0].startswith("lila/Rattus rattus/imgs/alpha_")
+    assert all(
+        (alpha.output_path.parent / p).read_bytes() == JPEG for p in rats["image_path"]
+    )
+    lila.requested.clear()
+    alpha.download_images()
+    assert lila.requested == []
 
 
-def test_unknown_configured_dataset_raises(tmp_path, alpha, lila):
-    """The index has Alpha Traps, but not a dataset named only in the config."""
+def test_failures_raise(tmp_path, alpha, lila):
+    with pytest.raises(FileNotFoundError):
+        alpha.download_images()
+    alpha.retrieve_records()
+    lila.errors["/bucket/alpha/cam1/a3.jpg"] = 500
+    with pytest.raises(requests.HTTPError):
+        alpha.download_images()
     with pytest.raises(KeyError):
-        make(lila, tmp_path, {"Unknown Traps": "cdla"}, ["Rattus"]).retrieve("Rattus")
+        make(
+            lila, tmp_path / "x", {"Unknown Traps": "cdla"}, ["Rattus"]
+        ).retrieve_records()
+
+
+def test_transient_server_errors_are_retried(alpha, lila):
+    """A busy bucket or index does not abort a download that would succeed on retry."""
+    lila.errors["/lila/index.csv"] = [503]
+    lila.errors["/bucket/alpha/cam1/a3.jpg"] = [503, 502]
+
+    alpha.download()
+
+    assert lila.requested.count("/lila/index.csv") == 2
+    assert lila.requested.count("/bucket/alpha/cam1/a3.jpg") == 3
+    assert records(alpha, "Rattus")["image_path"].tolist() == [
+        "lila/Rattus/imgs/alpha_cam1__a3.jpg"
+    ]
 
 
 def test_metadata_zip_must_hold_one_json(tmp_path, lila):
     lila.add("Alpha Traps", "alpha", alpha_metadata(), json_names=["a.json", "b.json"])
-
     with pytest.raises(ValueError):
-        make(lila, tmp_path, {"Alpha Traps": "cdla"}, ["Rattus"]).retrieve("Rattus")
+        make(lila, tmp_path, {"Alpha Traps": "cdla"}, ["Rattus"]).retrieve_records()
 
 
-def test_transient_server_errors_are_retried(alpha, lila):
-    """A busy index does not abort a retrieval that would succeed on retry."""
-    lila.errors["/lila/index.csv"] = [503]
+def test_from_config_reads_lila_section_and_copies_config(tmp_path):
+    config = {
+        "data": {
+            "lila": {
+                "output_path": str(tmp_path / "lila"),
+                "datasets": {"Alpha Traps": "cdla"},
+                "classes": ["Rattus"],
+                "allowed_licenses": ["cdla"],
+                "index_url": "https://lila.test/index.csv",
+                "taxonomy_url": "https://lila.test/taxonomy.csv",
+                "max_img_num": 7,
+            }
+        }
+    }
+    config_path = tmp_path / "lila.yaml"
+    config_path.write_text(yaml.safe_dump(config))
 
-    records = alpha.retrieve("Rattus")
-
-    assert lila.requested.count("/lila/index.csv") == 2
-    assert len(records) == 1
+    assert LilaDataset.from_config(config_path).max_img_num == 7
+    assert (tmp_path / "lila" / "lila.yaml").read_bytes() == config_path.read_bytes()
 
 
 def sequences(sizes):
@@ -276,14 +319,15 @@ def test_cap_applies_per_class_and_dataset_with_whole_sequences(
     server.add("Alpha Traps", "alpha", sequences(alpha_sizes))
     server.add("Beta Traps", "beta", sequences(beta_sizes))
     with TemporaryDirectory() as directory:
-        source = make(
+        dataset = make(
             server,
             Path(directory),
             {"Alpha Traps": "cdla", "Beta Traps": "cdla"},
             ["Rattus rattus"],
             max_img_num=cap,
         )
-        rows = source.retrieve("Rattus rattus")
+        dataset.retrieve_records()
+        rows = records(dataset, "Rattus rattus")
 
     for name, sizes in (("Alpha Traps", alpha_sizes), ("Beta Traps", beta_sizes)):
         taken = rows[rows["dataset"] == name].groupby("id").size()

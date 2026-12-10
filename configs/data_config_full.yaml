@@ -1,66 +1,62 @@
-output_path: datasets/inaturalist
-# Bounds image-download request retries; the source has its own API retry settings.
-max_retries: 5
-backoff_factor: 0.5
-names:
-  - Rattus norvegicus # brown rat
-  - Rattus rattus # black rat
-  - Mus musculus # house mouse
-  - Apodemus agrarius # striped field mouse
-  - Apodemus flavicollis # yellow-necked field mouse
-  - Apodemus sylvaticus # wood mouse
-  - Arvicola amphibius #
-  - Microtus arvalis #
-  - Clethrionomys glareolus #
-  - Microtus agrestis #
-  - Crocidura leucodon #
-  - Sorex araneus #
-  - Sorex minutus #
-  - Sorex coronatus #
-  # rodents in sri lanka
-  - Suncus murinus #
-  - Bandicota indica # greater bandicot rat
-  - Bandicota bengalensis # lessert bandicot rat
-  - Mus booduga # little indian field mouse
-  - Vandeleuria oleraceus #
-  # snakes
-  - Vipera berus # common european adder
-  - Coronella austriaca # smooth snake
-  - Natrix natrix # grass snake
-  - Natrix helvetica # barred grass snake
-  # snakes in sri lanka
-  - Ptyas mucosa #
-  - Bungarus caeruleus #
-  - Naja naja #
-  - Daboia russelii #
-  - Coelognathus helena #
-  # predators from sri lanka
-  - Spilornis cheela
-  - Varanus bengalensis #
-  - Centropus sinensis #
-  - Pavo cristatus # peacock
-  # predators of snakes and rodents (birds, mammals )
-  - Vulpes vulpes # red fox
-  - Buteo buteo # common buzzard
-  - Meles meles # european badger
-  - Ciconia ciconia # white stork
-  - Ardea cinerea # grey heron
-  - Buteo buteo # common buzzard
-  - Felis catus # house cat
-  - Canis familiaris # domestic dog
-source:
-  # Source class in smartrodent.acquisition.sources, or "module:Class".
-  name: InaturalistSource
-  parameters:
+data:
+  inaturalist:
+    output_path: datasets/inaturalist
     years: []
     first_year: 2000
     last_year: 2026
     quality_grade: research
+    species:
+      - Rattus norvegicus # brown rat
+      - Rattus rattus # black rat
+      - Mus musculus # house mouse
+      - Apodemus agrarius # striped field mouse
+      - Apodemus flavicollis # yellow-necked field mouse
+      - Apodemus sylvaticus # wood mouse
+      - Arvicola amphibius #
+      - Microtus arvalis #
+      - Clethrionomys glareolus #
+      - Microtus agrestis #
+      - Crocidura leucodon #
+      - Sorex araneus #
+      - Sorex minutus #
+      - Sorex coronatus #
+      # rodents in sri lanka
+      - Suncus murinus #
+      - Bandicota indica # greater bandicot rat
+      - Bandicota bengalensis # lessert bandicot rat
+      - Mus booduga # little indian field mouse
+      - Vandeleuria oleraceus #
+      # snakes
+      - Vipera berus # common european adder
+      - Coronella austriaca # smooth snake
+      - Natrix natrix # grass snake
+      - Natrix helvetica # barred grass snake
+      # snakes in sri lanka
+      - Ptyas mucosa #
+      - Bungarus caeruleus #
+      - Naja naja #
+      - Daboia russelii #
+      - Coelognathus helena #
+      # predators from sri lanka
+      - Spilornis cheela
+      - Varanus bengalensis #
+      - Centropus sinensis #
+      - Pavo cristatus # peacock
+      # predators of snakes and rodents (birds, mammals )
+      - Vulpes vulpes # red fox
+      - Buteo buteo # common buzzard
+      - Meles meles # european badger
+      - Ciconia ciconia # white stork
+      - Ardea cinerea # grey heron
+      - Buteo buteo # common buzzard
+      - Felis catus # house cat
+      - Canis familiaris # domestic dog
     max_img_num: 2500
     max_observations: 5000
     cache_file: datasets/inaturalist/api_requests.db
     ratelimit_path: datasets/inaturalist/api_ratelimit.db
     backoff_factor: 0.5
+    # Bounds request retries in both the API session and downloader retry loops.
     max_retries: 5
     allowed_licenses:
       - cc0
