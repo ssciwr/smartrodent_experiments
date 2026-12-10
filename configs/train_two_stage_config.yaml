@@ -1,4 +1,4 @@
-# python scripts/train_two_stage.py configs/train_two_stage_config.yaml
+# smartrodent train-two-stage configs/train_two_stage_config.yaml
 # Stages named under the root `tuning` section run as Optuna studies.
 # Searched values: !suggest-float | !suggest-int | !suggest-categorical {choices: [...]}.
 output_directory: runs/two_stage_xl_srilanka
@@ -113,7 +113,6 @@ mlflow:  # Tracking settings | null (disabled).
   tracking_uri: sqlite:///mlflow.db
   experiment_name: two-stage-sri-lanka-xl
   registered_model_name: species-classifier-xl  # Nonempty model name | null (no registration).
-  model_artifact_name: species-classifier-xl
   champion_alias: champion
   # dataset_revision: <revision>
 

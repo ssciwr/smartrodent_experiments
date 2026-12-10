@@ -22,21 +22,13 @@ from classifier_task_test_support import (
     write_class_folders,
 )
 
-
-@pytest.fixture(autouse=True, scope="module")
-def bounded_cpu_threads():
-    """Keep short CPU runs fast and restore the caller's thread count."""
-    previous = torch.get_num_threads()
-    torch.set_num_threads(2)
-    try:
-        yield
-    finally:
-        torch.set_num_threads(previous)
+pytestmark = pytest.mark.usefixtures("bounded_cpu_threads")
 
 
 def _plan(document):
     """Prepare everything that runs before the first stage trains."""
-    from smartrodent.two_stage_training import TwoStageConfiguration, TwoStagePlan
+    from smartrodent.training.pipelines.configuration import TwoStageConfiguration
+    from smartrodent.training.pipelines.pipelines import TwoStagePlan
 
     return TwoStagePlan(TwoStageConfiguration.from_mapping(document))
 
@@ -115,12 +107,10 @@ def test_aliased_classifier_artifact_in_the_pipeline_is_rejected(tmp_path):
 
 def test_classifier_trains_on_the_winning_supcon_best_checkpoint(tmp_path):
     """With every encoder parameter frozen, CE features are the winner's features."""
-    from smartrodent.classifier_task import ClassifierTask
-    from smartrodent.supcon_task import SupConTask
-    from smartrodent.two_stage_training import (
-        TwoStageConfiguration,
-        TwoStageExperiment,
-    )
+    from smartrodent.training.lightning.classifier_task import ClassifierTask
+    from smartrodent.training.lightning.supcon_task import SupConTask
+    from smartrodent.training.pipelines.configuration import TwoStageConfiguration
+    from smartrodent.training.pipelines.pipelines import run_two_stage
 
     document = pipeline_document(tmp_path)
     document["supcon"]["optimizer"]["parameters"]["lr"] = "__LR__"
@@ -130,7 +120,7 @@ def test_classifier_trains_on_the_winning_supcon_best_checkpoint(tmp_path):
         document, LR="!suggest-categorical {choices: [0.0, 0.5]}"
     )
 
-    result = TwoStageExperiment(TwoStageConfiguration.from_mapping(document)).run()
+    result = run_two_stage(TwoStageConfiguration.from_mapping(document))
 
     def features(checkpoint, task_class):
         """Encoder features of one checkpoint on fixed inputs."""
@@ -185,7 +175,8 @@ def test_pipeline_with_a_classifier_study_registers_and_reports_a_champion(
     tmp_path, mlflow_store
 ):
     """A tracked pipeline runs a classifier study and records the selection."""
-    from smartrodent.two_stage_training import TwoStageConfiguration, TwoStageExperiment
+    from smartrodent.training.pipelines.configuration import TwoStageConfiguration
+    from smartrodent.training.pipelines.pipelines import run_two_stage
 
     document = pipeline_document(tmp_path, mlflow=mlflow_store.configuration)
     document["classifier"]["optimizer"]["parameters"]["lr"] = "__LR__"
@@ -195,7 +186,7 @@ def test_pipeline_with_a_classifier_study_registers_and_reports_a_champion(
     )
     configuration = TwoStageConfiguration.from_mapping(document)
 
-    result = TwoStageExperiment(configuration).run()
+    result = run_two_stage(configuration)
 
     root = Path(document["output_directory"])
     summary = yaml.safe_load((root / "selection.yaml").read_text())
@@ -207,7 +198,7 @@ def test_pipeline_with_a_classifier_study_registers_and_reports_a_champion(
 
 def test_pipeline_requires_a_study_in_its_tuning_section(tmp_path):
     """An empty tuning section is a mistake, not a request for single runs."""
-    from smartrodent.two_stage_training import TwoStageConfiguration
+    from smartrodent.training.pipelines.configuration import TwoStageConfiguration
 
     with pytest.raises(ValueError, match="at least one stage"):
         TwoStageConfiguration.from_mapping(pipeline_document(tmp_path, tuning={}))
@@ -215,10 +206,11 @@ def test_pipeline_requires_a_study_in_its_tuning_section(tmp_path):
 
 def test_rerunning_a_pipeline_directory_replaces_its_summary(tmp_path):
     """The earlier selection is invalidated, then rewritten by the new run."""
-    from smartrodent.two_stage_training import TwoStageConfiguration, TwoStageExperiment
+    from smartrodent.training.pipelines.configuration import TwoStageConfiguration
+    from smartrodent.training.pipelines.pipelines import run_two_stage
 
     document = pipeline_document(tmp_path)
     for _ in range(2):
-        TwoStageExperiment(TwoStageConfiguration.from_mapping(document)).run()
+        run_two_stage(TwoStageConfiguration.from_mapping(document))
     summary = Path(document["output_directory"]) / "selection.yaml"
     assert yaml.safe_load(summary.read_text())["selected_classifier"] is not None
