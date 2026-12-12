@@ -18,7 +18,7 @@ import numpy as np
 from PIL import Image
 from torch.nn import functional as F
 
-from smartrodent.eval import EvaluationImages, FeatureExtractor
+from smartrodent.evaluation.eval import EvaluationImages, FeatureExtractor
 
 
 class EvalEncoder(nn.Module):
@@ -124,7 +124,7 @@ def test_failed_extraction_restores_training_mode_and_allows_retry(evaluation_im
 
 def test_feature_extractor_rejects_unusable_modules(tmp_path):
     """An encoder without parameters or a projector on another device fails early."""
-    from smartrodent.eval import EvaluationImages, FeatureExtractor
+    from smartrodent.evaluation.eval import EvaluationImages, FeatureExtractor
 
     train, _ = (tmp_path / "data" / "train", None)
     train_supcon(tmp_path)
