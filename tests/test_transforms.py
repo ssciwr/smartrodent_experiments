@@ -9,8 +9,8 @@ from PIL import Image
 from study_test_support import load_tagged_yaml
 from torchvision.transforms import v2
 
-from smartrodent.search_space import SearchSpace
-from smartrodent.transforms import ImageTransforms, TransformSettings
+from smartrodent.core.transforms import ImageTransforms, TransformSettings
+from smartrodent.training.study.search_space import SearchSpace
 
 IMAGE_SIZE = 8
 
