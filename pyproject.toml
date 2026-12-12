@@ -5,20 +5,28 @@ description = "machinelearning experiment pipeline for rodent detection in image
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "click>=8.5.1",
     "ollama>=0.6.3",
+    "onnx>=1.23.2",
     "onnxruntime>=1.31.1",
     "onnxslim>=0.1.99",
     "pandas>=3.0.6",
     "pyinaturalist>=0.21.1",
     "python-dotenv>=1.2.4",
+    "pydantic>=2.14.3",
     "pytorch-metric-learning>=2.9.0",
     "pyyaml>=6.0.3",
     "requests>=2.34.2",
+    "scikit-learn>=1.3",
     "speciesnet",
     "torchmetrics>=1.9.0",
     "tqdm>=4.70.1",
     "ultralytics>=8.4.211",
+    "lightning>=2.6",
 ]
+
+[project.scripts]
+smartrodent = "smartrodent.cli:cli"
 
 [build-system]
 requires = ["setuptools>=68"]
@@ -28,21 +36,24 @@ build-backend = "setuptools.build_meta"
 dev = [
     "coverage>=7.16.2",
     "hypothesis>=6.168.5",
+    "import-linter>=2.17",
     "pytest>=9.1.1",
     "pytest-cov>=7.1.0",
     "pytest-mock>=3.16.0",
+    "ruff>=0.17.6",
+    "zensical>=0.1.6",
 ]
 vllm = [
     "vllm==0.28.0",
 ] # needs uv pip install "vllm==0.28.0" --torch-backend=auto to resolve bug: https://github.com/vllm-project/vllm/issues/58236
 ollama = ["ollama"]
 jupyter = ["ipykernel"]
-experiments = ["dvc>=3.67.1", "mlflow>=3.17.0"]
+experiments = ["dvc>=3.67.1", "mlflow>=3.17.0", "optuna>=5.1.0"]
 all = ["rodent-experiments[dev,vllm,ollama,jupyter,experiments]"]
 
 [tool.pytest]
-# Script entry points live outside the installed src package.
-pythonpath = ["."]
+# Collect only the project test suite, never test-like files in outputs/ or datasets/.
+testpaths = ["tests"]
 markers = [
     "network: test hits the live iNaturalist API (deselect with -m 'not network')",
     "vlm_integration: test requires a real Ollama server or vLLM-capable GPU",
@@ -71,3 +82,58 @@ fail_under = 80
 
 [tool.coverage.html]
 directory = "coverage_html_report"
+
+[tool.ruff.lint]
+# TRY004 asks for TypeError after isinstance checks; this project deliberately
+# raises ValueError for invalid configuration values, and callers rely on it.
+ignore = ["TRY004"]
+
+[tool.importlinter]
+root_package = "smartrodent"
+
+[[tool.importlinter.contracts]]
+name = "Entry, independent stems, core"
+type = "layers"
+layers = [
+    "smartrodent.acquisition | smartrodent.curation | smartrodent.cropping | smartrodent.training | smartrodent.bundle | smartrodent.evaluation",
+    "smartrodent.core",
+]
+
+[[tool.importlinter.contracts]]
+name = "Configuration is the base of core"
+type = "layers"
+containers = ["smartrodent.core"]
+layers = [
+    "logging_setup : transforms : model_card : output_paths : records",
+    "config",
+]
+
+[[tool.importlinter.contracts]]
+# Target shape (5.2/6.1): "pipelines" composes a framework with "study" and
+# "mlops"; "study" and "mlops" are the framework-independent blocks (D15),
+# with "mlops" the lower of the two (used by both "study" and a framework).
+# Lightning depends on study.search_space for reject_search_tags
+# (lightning.configuration, below) — frameworks depending on the
+# framework-independent blocks is the intended direction (D15/D16).
+name = "Training: pipelines composes a framework with study and mlops"
+type = "layers"
+containers = ["smartrodent.training"]
+layers = ["pipelines", "lightning | ultralytics", "study", "mlops", "types"]
+
+[[tool.importlinter.contracts]]
+# Post-P4 shape: "configuration" (ex-stage_configurations) is the base of
+# lightning (S4) — it imports neither the runner nor the tasks, so
+# classifier_task/supcon_task and stage_runner import configuration instead.
+name = "Lightning internal layers"
+type = "layers"
+containers = ["smartrodent.training.lightning"]
+layers = [
+    "classifier_training : supcon_training",
+    "stage_experiment",
+    "onnx_export",
+    "classifier_task : supcon_task",
+    "stage_runner",
+    "configuration",
+    "encoders",
+    "datasets : metrics : training_optimization : yolo_encoder",
+]
