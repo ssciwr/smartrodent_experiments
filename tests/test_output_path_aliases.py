@@ -9,7 +9,8 @@ the two-directory layout of the pipeline.
 
 import pytest
 
-from smartrodent.output_paths import RunArtifacts, validate_output_paths
+from smartrodent.core.config.output_checks import validate_output_paths
+from smartrodent.core.output_paths import RunArtifacts
 
 CLASSIFIER_ONLY = ["native_checkpoint", "onnx_model", "card_yaml", "card_markdown"]
 

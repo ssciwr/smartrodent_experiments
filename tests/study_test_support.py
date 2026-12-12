@@ -10,7 +10,7 @@ import optuna
 import pytest
 import yaml
 
-from smartrodent import config_loading
+from smartrodent.core.config import loading as config_loading
 
 
 @pytest.fixture(autouse=True)

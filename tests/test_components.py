@@ -9,7 +9,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
-from smartrodent.components import ComponentSpec
+from smartrodent.core.config.components import ComponentSpec
 
 
 def test_a_bare_name_is_built_from_the_default_namespace():

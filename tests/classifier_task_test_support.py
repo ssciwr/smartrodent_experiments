@@ -94,7 +94,7 @@ def sgd(lr: float = 0.05) -> dict:
 
 def classifier_task(*, encoder=None, lr: float = 0.05, **options):
     """Build the planned ClassifierTask with the three-class label mapping."""
-    from smartrodent.classifier_task import ClassifierTask
+    from smartrodent.training.lightning.classifier_task import ClassifierTask
 
     return ClassifierTask(
         encoder=encoder_spec() if encoder is None else encoder,
@@ -128,8 +128,8 @@ def loaders(
 
 def runner(output_directory, *, epochs: int = 2, early_stopping=None, **artifacts):
     """Use the real Lightning runner with quiet CPU settings and bounded epochs."""
-    from smartrodent.output_paths import RunArtifacts
-    from smartrodent.stage_runner import StageRunner
+    from smartrodent.core.output_paths import RunArtifacts
+    from smartrodent.training.lightning.stage_runner import StageRunner
 
     run_artifacts = RunArtifacts(Path(output_directory), **artifacts)
     stage = StageRunner(
@@ -267,8 +267,8 @@ def train_supcon(directory: Path, *, encoder: dict | None = None):
 
     Uses the reviewed 2b+2c task, runner and sampler-backed data.
     """
-    from smartrodent.supcon_task import SupConData, SupConTask
-    from smartrodent.transforms import ImageTransforms, TransformSettings
+    from smartrodent.core.transforms import ImageTransforms, TransformSettings
+    from smartrodent.training.lightning.supcon_task import SupConData, SupConTask
 
     train, validation = write_class_folders(directory)
     data = SupConData(
@@ -322,7 +322,6 @@ def tracking_store(tmp_path, monkeypatch):
     configuration = {
         "tracking_uri": uri,
         "experiment_name": "m6-tests",
-        "model_artifact_name": "species-classifier",
         "champion_alias": "approved",
         "dataset_revision": "dvc-fixture-123",
     }
