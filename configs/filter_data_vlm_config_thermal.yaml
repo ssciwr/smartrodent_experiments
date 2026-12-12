@@ -1,4 +1,4 @@
-# Run: python scripts/filter_data_vlm.py configs/filter_data_vlm_config_thermal.yaml
+# Run: smartrodent filter configs/filter_data_vlm_config_thermal.yaml
 paths:
   input_root: datasets/stage1_filtered_animal_srilanka
   output_root: datasets/thermal_filtered_srilanka

@@ -16,7 +16,9 @@ from hypothesis import given
 from hypothesis import strategies as st
 from vlm_test_support import ANSWER_SCHEMA, ScriptedBackend, answer
 
-from smartrodent.vlm_filter import OllamaBackend, VllmBackend, VLMFilter
+from smartrodent.curation import vlm_filter as vlm_filter_module
+from smartrodent.curation.vlm_backends import OllamaBackend, VllmBackend
+from smartrodent.curation.vlm_filter import VLMFilter
 
 LABEL_COLUMNS = ["kept_animal", "rejected_animal"]
 ANSWER_COLUMNS = ["vlm_animal_needs_human_review", "vlm_animal_evidence"]
@@ -116,7 +118,7 @@ def test_invalid_answer_schema_is_rejected(schema):
         make_filter(answer_schema=schema)
 
 
-def test_from_config_builds_the_configured_backend(tmp_path):
+def test_from_yaml_builds_the_configured_backend(tmp_path):
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         yaml.safe_dump(
@@ -135,7 +137,7 @@ def test_from_config_builds_the_configured_backend(tmp_path):
         )
     )
 
-    vlm_filter = VLMFilter.from_config(config_path)
+    vlm_filter = VLMFilter.from_yaml(config_path)
 
     assert isinstance(vlm_filter.backend, ScriptedBackend)
     assert vlm_filter.photo_id_column == "photo_key"
@@ -156,7 +158,7 @@ def test_from_config_builds_the_configured_backend(tmp_path):
         ({"name": "VllmBackend", "parameters": {"model": "org/model"}}, VllmBackend),
     ],
 )
-def test_from_config_names_the_bundled_backends(
+def test_from_yaml_names_the_bundled_backends(
     tmp_path, ollama_client, backend, backend_type
 ):
     """With pulling off, constructing a backend contacts no server or engine."""
@@ -175,13 +177,13 @@ def test_from_config_names_the_bundled_backends(
         )
     )
 
-    assert isinstance(VLMFilter.from_config(config_path).backend, backend_type)
+    assert isinstance(VLMFilter.from_yaml(config_path).backend, backend_type)
     assert all(
         client.pull_calls == client.generate_calls == [] for client in ollama_client
     )
 
 
-def test_from_config_rejects_unknown_backend(tmp_path):
+def test_from_yaml_rejects_unknown_backend(tmp_path):
     config_path = tmp_path / "config.yaml"
     config_path.write_text(
         yaml.safe_dump(
@@ -198,7 +200,39 @@ def test_from_config_rejects_unknown_backend(tmp_path):
     )
 
     with pytest.raises(ValueError, match="UnknownBackend"):
-        VLMFilter.from_config(config_path)
+        VLMFilter.from_yaml(config_path)
+
+
+def test_from_yaml_rejects_a_backend_defined_only_in_the_filter_module(
+    tmp_path, monkeypatch
+):
+    """Bare names resolve in ``vlm_backends``, not in the filter module (U3)."""
+
+    class LocalBackend:
+        def generate(self, image_paths, *, system_prompt, prompt, schema):
+            return []
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(vlm_filter_module, "LocalBackend", LocalBackend, raising=False)
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "filter": {
+                    "prompt": "{answer_schema}",
+                    "system_prompt": "system",
+                    "answer_schema": ANSWER_SCHEMA,
+                    "taskname": "animal",
+                    "backend": {"name": "LocalBackend"},
+                }
+            }
+        )
+    )
+
+    with pytest.raises(ValueError, match="LocalBackend"):
+        VLMFilter.from_yaml(config_path)
 
 
 # --- filtering ---------------------------------------------------------------------
@@ -302,6 +336,47 @@ def test_same_photo_id_in_different_species_is_processed_independently(tmp_path)
     assert len(backend.image_paths) == 2
     assert result["mouse"]["kept_animal"].tolist() == [True]
     assert result["rat"]["rejected_animal"].tolist() == [True]
+
+
+def test_on_species_is_called_once_per_species_as_each_one_finishes(tmp_path):
+    """B4: a caller can persist each species' result as soon as it is ready."""
+    mouse = make_records(tmp_path, [(1, "mouse.jpg")])
+    rat = make_records(tmp_path, [(2, "rat.jpg")])
+    backend = ScriptedBackend(labels_by_name(mouse="kept", rat="rejected"))
+    completed = []
+
+    result = make_filter(backend).filter_data(
+        {"mouse": mouse, "rat": rat},
+        on_species=lambda species, frame: completed.append(
+            (species, frame["kept_animal"].tolist())
+        ),
+    )
+
+    assert completed == [("mouse", [True]), ("rat", [False])]
+    assert result["rat"]["rejected_animal"].tolist() == [True]
+
+
+def test_on_species_already_ran_for_earlier_species_before_a_later_failure(tmp_path):
+    """B4: a later species' backend failure must not lose already-finished species."""
+    mouse = make_records(tmp_path, [(1, "mouse.jpg")])
+    rat = make_records(tmp_path, [(2, "rat.jpg")])
+
+    def fail_for_rat(path):
+        if path.stem == "rat":
+            raise RuntimeError("inference failed")
+        return answer("kept")
+
+    backend = ScriptedBackend(fail_for_rat)
+    completed = []
+
+    with pytest.raises(RuntimeError, match="inference failed"):
+        make_filter(backend).filter_data(
+            {"mouse": mouse, "rat": rat},
+            on_species=lambda species, frame: completed.append(species),
+        )
+
+    assert completed == ["mouse"]
+    assert backend.closed == 1
 
 
 @pytest.mark.parametrize(
@@ -439,7 +514,9 @@ def ollama_client(monkeypatch):
             return types.SimpleNamespace(response=kwargs.get("images", [""])[0])
 
     clients = []
-    monkeypatch.setattr("smartrodent.vlm_filter.ollama.Client", FakeOllamaClient)
+    monkeypatch.setattr(
+        "smartrodent.curation.vlm_backends.ollama.Client", FakeOllamaClient
+    )
     return clients
 
 

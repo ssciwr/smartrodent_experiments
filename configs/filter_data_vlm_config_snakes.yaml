@@ -1,4 +1,4 @@
-# Run: python scripts/filter_data_vlm.py configs/filter_data_vlm_config_snakes.yaml
+# Run: smartrodent filter configs/filter_data_vlm_config_snakes.yaml
 paths:
   input_root: datasets/stage2_filtered_birds_srilanka
   output_root: datasets/stage3_filtered_snakes_srilanka
