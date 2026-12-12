@@ -16,12 +16,13 @@ from hypothesis import strategies as st
 from ultralytics.models.yolo.classify import ClassificationValidator
 from ultralytics.utils.metrics import DetMetrics
 
-from smartrodent import yolo_training as training
-from smartrodent.training_validation import parse_settings
-from smartrodent.yolo_training import (
+from smartrodent.core.config.settings import parse_settings
+from smartrodent.training.ultralytics import configuration
+from smartrodent.training.ultralytics import yolo_training as training
+from smartrodent.training.ultralytics.configuration import UltralyticsSettings
+from smartrodent.training.ultralytics.yolo_training import (
     ClassifyTask,
     DetectTask,
-    UltralyticsSettings,
     UltralyticsTrainer,
     ultralytics_task,
 )
@@ -88,7 +89,8 @@ class FakeYolo:
 def mlflow_doubles(monkeypatch):
     """Isolate MLflow, Ultralytics' persistent settings and the MLflow environment."""
     client, ultralytics_settings = Mock(), Mock()
-    monkeypatch.setattr(training, "mlflow", client)
+    monkeypatch.setattr(configuration, "mlflow", client)
+    monkeypatch.setattr(configuration, "settings", ultralytics_settings)
     monkeypatch.setattr(training, "settings", ultralytics_settings)
     # delenv records nothing for an absent variable, so setenv first: it records the
     # prior state (including absence) and teardown restores it after configure().
@@ -159,13 +161,13 @@ def test_valid_settings_parse_for_both_tasks(task):
 
 
 def test_settings_load_from_a_yaml_config(tmp_path, fake_yolo, detect_dataset):
-    """Test 1: from_config reads the YAML and builds a trainer around the dataset."""
+    """Test 1: from_yaml reads the YAML and builds a trainer around the dataset."""
     config = tmp_path / "config.yaml"
     values = settings_values(dataset=str(detect_dataset))
     values["train_kwargs"]["project"] = str(tmp_path / "train")
     config.write_text(yaml.safe_dump(values))
 
-    trainer = UltralyticsTrainer.from_config(config)
+    trainer = UltralyticsTrainer.from_yaml(config)
 
     assert trainer.export() == "model.onnx"
 
