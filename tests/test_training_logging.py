@@ -19,15 +19,10 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from study_test_support import load_tagged_yaml, tuning
 
-from smartrodent.experiment_results import ExperimentResult
-from smartrodent.hyperparameter_search import (
-    HyperparameterStudy,
-    StudyConfiguration,
-    StudyObjective,
-)
-from smartrodent.search_space import SearchSpace
-
-SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+from smartrodent.training.study.configuration import StudyConfiguration
+from smartrodent.training.study.search_space import SearchSpace
+from smartrodent.training.study.study import Study
+from smartrodent.training.types import Objective, TrainingResult
 
 
 class _Collector(logging.Handler):
@@ -73,7 +68,7 @@ class _Runner:
         best, last = directory / "best.pt", directory / "last.pt"
         best.write_text("best")
         last.write_text("last")
-        return ExperimentResult(
+        return TrainingResult(
             output_directory=directory,
             last_checkpoint=last,
             best_checkpoint=best,
@@ -85,18 +80,15 @@ class _Runner:
         )
 
 
-def _study(root: Path, space: str, runner: _Runner, **settings_) -> HyperparameterStudy:
+def _study(root: Path, space: str, runner: _Runner, **settings_) -> Study:
     """Build a real study around the scripted runner."""
-    return HyperparameterStudy(
+    return Study(
         SearchSpace.from_document(load_tagged_yaml(space)),
         StudyConfiguration.from_mapping(tuning(**settings_)),
         runner,
         output_directory=root / "study",
-        objective=StudyObjective(
-            tracked_metric="balanced_accuracy",
-            tracked_mode="max",
-            validation_dataset=runner.validation,
-        ),
+        objective=Objective("balanced_accuracy", "max"),
+        validation_dataset=runner.validation,
     )
 
 
@@ -108,11 +100,12 @@ head: !suggest-categorical {choices: [linear, full]}
 
 def test_pipeline_logs_stage_banners_around_the_selection_summary(tmp_path):
     """SupCon banner, the selected encoder's summary, then the classifier banner."""
-    from smartrodent.two_stage_training import TwoStageConfiguration, TwoStageExperiment
+    from smartrodent.training.pipelines.configuration import TwoStageConfiguration
+    from smartrodent.training.pipelines.pipelines import run_two_stage
 
     document = pipeline_document(tmp_path)
     with _logged() as records:
-        result = TwoStageExperiment(TwoStageConfiguration.from_mapping(document)).run()
+        result = run_two_stage(TwoStageConfiguration.from_mapping(document))
 
     messages = [message for _, message in records]
     first = next(i for i, m in enumerate(messages) if "Stage 1/2: SupCon" in m)
@@ -217,12 +210,12 @@ def test_failing_trial_logs_its_error_and_the_exception_propagates(tmp_path):
     assert "trial 1/3" in failures[0] and "boom in trial" in failures[0]
 
 
-def _run_script(script: str, document: dict, tmp_path: Path):
-    """Run a training script on a document and return the finished process."""
-    path = tmp_path / f"{script}.yaml"
+def _run_command(command: str, document: dict, tmp_path: Path):
+    """Run a training CLI command on a document and return the finished process."""
+    path = tmp_path / f"{command}.yaml"
     path.write_text(yaml.safe_dump(document))
     return subprocess.run(
-        [sys.executable, str(SCRIPTS / f"{script}.py"), str(path)],
+        [sys.executable, "-m", "smartrodent.cli", command, str(path)],
         check=True,
         capture_output=True,
         text=True,
@@ -236,10 +229,57 @@ def _run_script(script: str, document: dict, tmp_path: Path):
     )
 
 
-def test_two_stage_script_writes_the_log_file_and_filters_only_the_console(tmp_path):
-    """The script sets logging up from the configuration; the file keeps everything."""
+def test_run_stage_logs_a_study_at_its_own_root_not_a_trial_directory(tmp_path):
+    """``on_configured`` sees the study's own root, not its reference candidate's trial directory.
+
+    ``Study.from_document``'s reference candidate lives at
+    ``<study_root>/trial_0000``; passing it (instead of the study's own
+    ``output_directory``) to a log-setup callback would write ``training.log``
+    one directory too deep.
+    """
+    from classifier_task_test_support import supcon_document, tagged_document
+
+    from smartrodent.training.lightning.supcon_training import SupConExperiment
+    from smartrodent.training.pipelines.pipelines import run_stage
+
+    document = supcon_document(tmp_path, dropout="__DROPOUT__")
+    document["tuning"] = tuning(n_trials=1)
+    document = tagged_document(
+        document, DROPOUT="!suggest-categorical {choices: [0.0, 0.1]}"
+    )
+    seen = []
+
+    run_stage(
+        SupConExperiment,
+        document,
+        on_configured=lambda directory, logging: seen.append((directory, logging)),
+    )
+
+    assert len(seen) == 1
+    directory, logging_settings = seen[0]
+    assert directory == Path(document["output_directory"])
+    assert "trial_0000" not in directory.parts
+    assert logging_settings is not None
+
+
+def test_run_stage_rejects_a_single_run_document_without_an_output_directory(tmp_path):
+    """A missing output_directory raises a clear error, not a bare KeyError."""
+    from classifier_task_test_support import supcon_document
+
+    from smartrodent.training.lightning.supcon_training import SupConExperiment
+    from smartrodent.training.pipelines.pipelines import run_stage
+
+    document = supcon_document(tmp_path)
+    del document["output_directory"]
+
+    with pytest.raises(ValueError, match="output_directory"):
+        run_stage(SupConExperiment, document)
+
+
+def test_two_stage_command_writes_the_log_file_and_filters_only_the_console(tmp_path):
+    """The command sets logging up from the configuration; the file keeps everything."""
     document = pipeline_document(tmp_path, logging={"suppress": ["Stage 1/2"]})
-    result = _run_script("train_two_stage", document, tmp_path)
+    result = _run_command("train-two-stage", document, tmp_path)
 
     log_file = Path(document["output_directory"]) / "training.log"
     text = log_file.read_text()

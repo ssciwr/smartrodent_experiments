@@ -1,15 +1,14 @@
 """Verify dataset-list creation using real creators and an external SpeciesNet stub."""
 
 import json
-import runpy
-from pathlib import Path
 
 import pandas as pd
 import pytest
 import yaml
+from cli_test_support import invoke
 from speciesnet_test_support import SpeciesNetStub, detection
 
-from smartrodent import yolo_dataset_creation
+from smartrodent.cropping import detectors
 
 
 def _creation_document(layout, input_root, outputs):
@@ -39,9 +38,7 @@ def script_config(request, images, tmp_path, monkeypatch):
     model = SpeciesNetStub(
         [{"filepath": str(path), "detections": [detection(0.9)]} for path in images]
     )
-    monkeypatch.setattr(
-        yolo_dataset_creation, "SpeciesNet", lambda *args, **kwargs: model
-    )
+    monkeypatch.setattr(detectors, "SpeciesNet", lambda *args, **kwargs: model)
     outputs = [tmp_path / "stage8_first", tmp_path / "stage8_second"]
     config_path = tmp_path / "creation.yaml"
     layout = request.param
@@ -70,26 +67,15 @@ def assert_created_dataset(output, layout):
         pytest.fail("Unexpected layout")
 
 
-def test_main_creates_every_listed_dataset_with_the_shared_settings(script_config):
+def test_create_dataset_creates_every_listed_dataset_with_the_shared_settings(
+    script_config,
+):
     """Each list entry is one dataset; detector and layout are shared by all of them."""
-    from scripts.create_yolo_dataset import main
-
     config_path, outputs, layout = script_config
 
-    main(config_path)
+    result = invoke("create-dataset", config_path)
 
-    for output in outputs:
-        assert_created_dataset(output, layout)
-
-
-def test_cli_runs_creation_from_positional_config(script_config, monkeypatch):
-    """The executable entry point consumes one positional YAML path."""
-    config_path, outputs, layout = script_config
-    script = Path(__file__).resolve().parents[1] / "scripts" / "create_yolo_dataset.py"
-    monkeypatch.setattr("sys.argv", [str(script), str(config_path)])
-
-    runpy.run_path(str(script), run_name="__main__")
-
+    assert result.exit_code == 0
     for output in outputs:
         assert_created_dataset(output, layout)
 
@@ -114,17 +100,15 @@ def test_cli_runs_creation_from_positional_config(script_config, monkeypatch):
         "unknown_key",
     ],
 )
-def test_main_rejects_invalid_creation_configs_before_creating_anything(
+def test_create_dataset_rejects_invalid_creation_configs_before_creating_anything(
     script_config, change
 ):
     """Configuration mistakes cannot silently choose a creator or drop a dataset."""
-    from scripts.create_yolo_dataset import main
-
     config_path, outputs, _ = script_config
     document = yaml.safe_load(config_path.read_text())
     change(document)
     config_path.write_text(yaml.safe_dump(document))
 
     with pytest.raises(ValueError):
-        main(config_path)
+        invoke("create-dataset", config_path)
     assert not any(output.exists() for output in outputs)

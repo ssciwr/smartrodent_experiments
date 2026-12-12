@@ -6,10 +6,9 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 import pytest
 import yaml
+from cli_test_support import invoke
 from hypothesis import given, settings
 from hypothesis import strategies as st
-
-from scripts.split_dataset import main
 
 
 def write_config(root, pattern="kept/*/records_corrected.csv"):
@@ -70,7 +69,7 @@ def test_reads_only_kept_corrected_records(tmp_path):
         tmp_path / "input" / "rejected" / "Rattus rattus" / "records_corrected.csv"
     )
 
-    main(config_path)
+    invoke("split", config_path)
 
     output_root = tmp_path / "output"
     assert_split_preserves_records(
@@ -96,7 +95,7 @@ def test_supports_configured_layouts(tmp_path, pattern, relative_path):
     config_path = write_config(tmp_path, pattern)
     records = write_records(tmp_path / "input" / relative_path)
 
-    main(config_path)
+    invoke("split", config_path)
 
     assert_split_preserves_records(
         tmp_path / "output" / "Mus musculus" / "records.csv", records
@@ -125,7 +124,7 @@ def test_invalid_input_fails_before_creating_output(tmp_path, input_state):
         raise AssertionError(f"Unknown test input state: {input_state}")
 
     with pytest.raises(error, match="input|directory|records"):
-        main(config_path)
+        invoke("split", config_path)
     assert not (tmp_path / "output").exists()
 
 
@@ -146,7 +145,7 @@ def test_duplicate_species_matches_fail_before_writing(tmp_path, existing_output
         (output_root / config_path.name).write_text("previous run configuration")
 
     with pytest.raises(ValueError, match="Multiple records files.*Mus musculus"):
-        main(config_path)
+        invoke("split", config_path)
     if existing_output:
         assert list(output_root.iterdir()) == [output_root / config_path.name]
         assert (
@@ -165,7 +164,7 @@ def test_invalid_globs_fail_before_writing(tmp_path, pattern):
     (tmp_path / "input").mkdir()
 
     with pytest.raises(ValueError, match="records_glob"):
-        main(config_path)
+        invoke("split", config_path)
     assert not (tmp_path / "output").exists()
 
 
@@ -178,7 +177,7 @@ def test_glob_is_required_without_a_silent_default(tmp_path):
     write_records(tmp_path / "input" / "Mus musculus" / "records.csv")
 
     with pytest.raises(KeyError, match="records_glob"):
-        main(config_path)
+        invoke("split", config_path)
     assert not (tmp_path / "output").exists()
 
 
@@ -190,7 +189,7 @@ def test_glob_matching_a_directory_fails_before_writing(tmp_path):
     )
 
     with pytest.raises(ValueError, match="not a file"):
-        main(config_path)
+        invoke("split", config_path)
     assert not (tmp_path / "output").exists()
 
 
@@ -205,7 +204,7 @@ def test_glob_preserves_generated_species_directory_names(species):
             root / "input" / "kept" / species / "records_corrected.csv"
         )
 
-        main(config_path)
+        invoke("split", config_path)
 
         assert_split_preserves_records(
             root / "output" / species / "records.csv", records

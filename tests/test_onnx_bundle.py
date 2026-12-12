@@ -19,16 +19,12 @@ from hypothesis import strategies as st
 from PIL import Image
 from torchvision.transforms import InterpolationMode, v2
 
-from smartrodent.classifier_task import ClassifierTask
-from smartrodent.classifier_training import ClassifierExperiment
-from smartrodent.onnx_bundle import (
-    TAXON_FIELDS,
-    OnnxBundleError,
-    OnnxBundleExporter,
-    order_classes,
-)
-from smartrodent.stage_configurations import ClassifierConfiguration
-from smartrodent.transforms import ImageTransforms, TransformSettings
+from smartrodent.bundle.base import TAXON_FIELDS, OnnxBundleError, order_classes
+from smartrodent.bundle.onnx_bundle import OnnxBundleExporter
+from smartrodent.core.transforms import ImageTransforms, TransformSettings
+from smartrodent.training.lightning.classifier_task import ClassifierTask
+from smartrodent.training.lightning.classifier_training import ClassifierExperiment
+from smartrodent.training.lightning.configuration import ClassifierConfiguration
 
 TAXONOMY = {
     "mouse": {"genus": "Mus", "species": "musculus", "common_name": "house mouse"},
@@ -120,6 +116,34 @@ def test_bundle_has_exactly_three_files_copied_from_the_registered_run(
     assert (bundle / "README.md").read_text() == card.read_text()
 
 
+def test_renaming_an_artifact_in_run_artifacts_moves_it_everywhere(
+    tmp_path, mlflow_store, monkeypatch
+):
+    """Publication and the bundle reader both follow a single RunArtifacts rename (S6)."""
+    from smartrodent.core.output_paths import RunArtifacts
+
+    monkeypatch.setattr(
+        RunArtifacts,
+        "card_markdown",
+        property(lambda self: self.best_checkpoint.with_suffix(".renamed_card.md")),
+    )
+
+    result = _train(tmp_path, mlflow_store)
+    # Publication really used the renamed property, not the old literal name.
+    logged = {
+        Path(artifact.path).name
+        for artifact in mlflow_store.client.list_artifacts(
+            result.mlflow_run_id, "best_model"
+        )
+    }
+    assert "best.renamed_card.md" in logged
+    assert "best.model_card.md" not in logged
+
+    bundle = _exporter(mlflow_store, tmp_path).export()
+
+    assert (bundle / "README.md").is_file()
+
+
 def test_registered_run_carries_its_config_in_mlflow(tmp_path, mlflow_store):
     result = _train(tmp_path, mlflow_store)
 
@@ -136,7 +160,7 @@ def test_alias_resolves_to_its_version_and_explicit_version_overrides_it(
     tmp_path, mlflow_store
 ):
     first = _train(tmp_path / "a", mlflow_store).registered_model_version
-    # Promotion (classifier_champions.py) keeps run 1 as champion. A second run is
+    # Promotion (mlops/registry.py) keeps run 1 as champion. A second run is
     # not trained: any other version is reached by number instead.
     assert _champion_version(mlflow_store) == first
     client = mlflow_store.client
@@ -438,7 +462,36 @@ def test_a_transform_with_an_unreadable_parameter_is_rejected(
             return v2.Compose([Odd(1)])
 
     _train(tmp_path, mlflow_store)
-    monkeypatch.setattr("smartrodent.onnx_bundle.ImageTransforms", Stub)
+    monkeypatch.setattr("smartrodent.bundle.onnx_bundle.ImageTransforms", Stub)
 
     with pytest.raises(OnnxBundleError, match="hidden"):
         _exporter(mlflow_store, tmp_path).export()
+
+
+def test_export_onnx_command_writes_the_bundle_its_configuration_describes(
+    tmp_path, mlflow_store
+):
+    from cli_test_support import invoke
+
+    _train(tmp_path, mlflow_store)
+    configuration = tmp_path / "export.yaml"
+    configuration.write_text(
+        yaml.safe_dump(
+            {
+                "tracking_uri": mlflow_store.configuration["tracking_uri"],
+                "registered_model_name": mlflow_store.registry_name,
+                "alias": mlflow_store.configuration["champion_alias"],
+                "output_directory": str(tmp_path / "scripted"),
+                "taxonomy": TAXONOMY,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = invoke("export-onnx", configuration)
+
+    assert result.exit_code == 0
+    assert (
+        _manifest(tmp_path / "scripted")["info"]["name"] == mlflow_store.registry_name
+    )
+    assert f"Bundle written: {tmp_path / 'scripted'}" in result.output

@@ -7,13 +7,14 @@ import pandas as pd
 import pytest
 import yaml
 from bundle_test_support import move_bundle, write_stage_config, write_stage_records
+from cli_test_support import invoke
 from hypothesis import given
 from hypothesis import strategies as st
 
-from scripts import (
-    materialize_filtered_data,
-)
-from scripts.materialize_filtered_data import main, parse_args
+
+def main(config_path):
+    """Run the `materialize` command, letting exceptions propagate like a direct call."""
+    return invoke("materialize", config_path)
 
 
 def _write_config(input_dir, output_directory=None, deciding_prefix="rejected"):
@@ -108,20 +109,90 @@ def test_boolean_text_missing_flags_and_empty_partitions(
         assert len(list(image_dir.iterdir())) == expected_count
 
 
-def test_no_rejection_columns_keeps_all_rows(tmp_path):
+def test_no_matching_deciding_column_is_rejected(tmp_path):
+    """D6: an unmatched deciding_column_name_start prefix must fail, not silently keep everything."""
     csv_path, records, _ = _prepare(tmp_path)
     records = records[["image_path", "photo_id"]]
     records.to_csv(csv_path, index=False)
+    with pytest.raises(ValueError, match="no column starts with"):
+        main(_write_config(csv_path.parent.parent))
+    assert not (tmp_path / "kept").exists()
+    assert not (tmp_path / "rejected").exists()
+
+
+def test_rerun_after_flag_change_prunes_stale_link_from_old_partition(tmp_path):
+    """B2: a row moved to a new partition must not leave a stale link in the old one."""
+    csv_path, records, paths = _prepare(tmp_path)
     main(_write_config(csv_path.parent.parent))
-    pd.testing.assert_frame_equal(
-        pd.read_csv(tmp_path / "kept" / "mouse" / "records.csv"),
-        records.assign(
-            image_path=records["image_path"].map(
-                lambda path: str(Path(path).relative_to(tmp_path))
-            )
-        ),
-    )
-    assert pd.read_csv(tmp_path / "rejected" / "mouse" / "records.csv").empty
+    kept_link = tmp_path / "kept" / "mouse" / "imgs" / paths[0].name
+    assert kept_link.is_symlink()
+
+    records.loc[0, "rejected_animal"] = True
+    records.to_csv(csv_path, index=False)
+    main(_write_config(csv_path.parent.parent))
+
+    rejected_link = tmp_path / "rejected" / "mouse" / "imgs" / paths[0].name
+    assert rejected_link.is_symlink()
+    assert not kept_link.exists()
+    assert not kept_link.is_symlink()
+    kept = pd.read_csv(tmp_path / "kept" / "mouse" / "records.csv")
+    rejected = pd.read_csv(tmp_path / "rejected" / "mouse" / "records.csv")
+    assert paths[0].name not in {Path(p).name for p in kept["image_path"]}
+    assert paths[0].name in {Path(p).name for p in rejected["image_path"]}
+
+
+def test_rerun_does_not_prune_an_unrelated_plain_file(tmp_path):
+    """B2: pruning must only remove stale symlinks, never a plain file."""
+    csv_path, _, _ = _prepare(tmp_path)
+    main(_write_config(csv_path.parent.parent))
+    stray = tmp_path / "kept" / "mouse" / "imgs" / "human_added.jpg"
+    stray.write_bytes(b"human content")
+
+    main(_write_config(csv_path.parent.parent))
+
+    assert stray.read_bytes() == b"human content"
+
+
+@given(st.lists(st.tuples(st.booleans(), st.booleans()), min_size=1, max_size=8))
+def test_rerun_leaves_each_image_in_exactly_one_partition(flag_pairs):
+    """Hypothesis: after any second run, every image is linked in exactly one partition."""
+    first_flags = [pair[0] for pair in flag_pairs]
+    second_flags = [pair[1] for pair in flag_pairs]
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        species = root / "filtered" / "mouse"
+        species.mkdir(parents=True)
+        images = []
+        for index in range(len(first_flags)):
+            image = root / "images" / f"image_{index}.jpg"
+            image.parent.mkdir(exist_ok=True)
+            image.write_bytes(b"image")
+            images.append(image)
+
+        def write_records(flags):
+            pd.DataFrame(
+                {
+                    "image_path": [str(image) for image in images],
+                    "photo_id": range(len(images)),
+                    "rejected_animal": flags,
+                }
+            ).to_csv(species / "records.csv", index=False)
+
+        write_records(first_flags)
+        main(_write_config(species.parent))
+        write_records(second_flags)
+        main(_write_config(species.parent))
+
+        kept_names = {
+            path.name for path in (root / "kept" / "mouse" / "imgs").iterdir()
+        }
+        rejected_names = {
+            path.name for path in (root / "rejected" / "mouse" / "imgs").iterdir()
+        }
+        assert not (kept_names & rejected_names)
+        for image, flag in zip(images, second_flags, strict=True):
+            assert (image.name in rejected_names) == flag
+            assert (image.name in kept_names) == (not flag)
 
 
 def test_only_rejected_prefix_columns_control_partition(tmp_path):
@@ -227,12 +298,6 @@ def test_image_named_records_csv_is_separate_from_output_csv(tmp_path):
     )
 
 
-def test_parse_args(tmp_path, monkeypatch):
-    config_path = tmp_path / "materialize.yaml"
-    monkeypatch.setattr("sys.argv", ["materialize_filtered_data.py", str(config_path)])
-    assert parse_args().config == config_path
-
-
 def test_invalid_input_directory(tmp_path):
     with pytest.raises(NotADirectoryError):
         main(_write_config(tmp_path / "missing"))
@@ -259,10 +324,16 @@ def test_config_relative_input_dir_uses_working_directory(tmp_path, monkeypatch)
     ).read_bytes() == config_path.read_bytes()
 
 
-def test_missing_config_and_input_dir_setting(tmp_path):
+def test_missing_config_fails_before_running(tmp_path):
+    """A nonexistent config path is rejected by the CLI itself, before main() runs."""
     config_path = tmp_path / "materialize.yaml"
-    with pytest.raises(FileNotFoundError):
-        main(config_path)
+    result = main(config_path)
+    assert result.exit_code != 0
+    assert "does not exist" in result.output
+
+
+def test_missing_input_dir_setting(tmp_path):
+    config_path = tmp_path / "materialize.yaml"
     config_path.write_text("{}\n", encoding="utf-8")
     with pytest.raises(KeyError, match="input_dir"):
         main(config_path)
@@ -325,6 +396,24 @@ def test_config_snapshot_conflicts_are_not_overwritten(tmp_path, conflict):
     else:
         assert snapshot.is_symlink()
         assert not snapshot.exists()
+
+
+def test_unknown_key_is_rejected(tmp_path):
+    """D2: a mistyped key must fail loudly, not silently ignored."""
+    config_path = tmp_path / "materialize.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            {
+                "input_dir": str(tmp_path / "filtered"),
+                "output_directory": str(tmp_path),
+                "decidign_column_name_start": "rejected",
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError, match="decidign_column_name_start"):
+        main(config_path)
 
 
 def test_output_directory_is_required(tmp_path):
@@ -390,7 +479,7 @@ def test_materialized_csvs_and_symlinks_remain_portable_after_bundle_move(
         {"input_dir": str(input_root), "output_directory": str(output_root)},
     )
 
-    materialize_filtered_data.main(config)
+    main(config)
 
     for partition in ("kept", "rejected"):
         links = list((output_root / partition).glob("*/imgs/*"))
@@ -425,7 +514,10 @@ def test_generated_species_names_keep_materialized_links_portable(species):
         source.parent.mkdir(parents=True)
         source.write_bytes(b"original image")
         records = pd.DataFrame(
-            {"image_path": [source.relative_to(dataset_root).as_posix()]}
+            {
+                "image_path": [source.relative_to(dataset_root).as_posix()],
+                "rejected_animal": [False],
+            }
         )
         write_stage_records(dataset_root / "stage3_filtered", {species: records})
         config = write_stage_config(
@@ -436,7 +528,7 @@ def test_generated_species_names_keep_materialized_links_portable(species):
             },
         )
 
-        materialize_filtered_data.main(config)
+        main(config)
 
         moved_root = move_bundle(dataset_root)
         link = (

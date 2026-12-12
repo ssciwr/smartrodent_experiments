@@ -1,23 +1,22 @@
-"""Entry-point behavior of scripts/sample_training_dataset.py.
+"""Entry-point behavior of the `sample` CLI command.
 
 Covers its checked-in oversampling rule and that sampled records keep portable
 shared-root image paths.
 """
 
 from copy import deepcopy
+from pathlib import Path
 
 import pandas as pd
 import pytest
 from bundle_test_support import move_bundle, write_stage_config, write_stage_records
+from cli_test_support import invoke
 from hypothesis import given
 from hypothesis import strategies as st
 from pandas.testing import assert_frame_equal
 
-from scripts import (
-    sample_training_dataset,
-    split_dataset,
-)
-from scripts.sample_training_dataset import compute_oversampling
+import smartrodent.curation.oversampling as oversampling_module
+from smartrodent.curation.oversampling import compute_oversampling
 
 
 def make_population(species_sizes):
@@ -166,15 +165,15 @@ def test_splitting_and_sampling_preserve_shared_root_paths_without_rebasing(
                 "training_dataset_sampler": {
                     "group_columns": ["id"],
                     "stratify_columns": [],
-                    "oversampling_rule": "scripts.sample_training_dataset:compute_oversampling",
+                    "oversampling_rule": "smartrodent.curation.oversampling:compute_oversampling",
                     "rng_seed": 42,
                 }
             },
         },
     )
 
-    split_dataset.main(split_config)
-    sample_training_dataset.main(sample_config)
+    invoke("split", split_config)
+    invoke("sample", sample_config)
 
     moved_root = move_bundle(dataset_root)
     for stage in (split_root.name, sampled_root.name):
@@ -210,13 +209,13 @@ def test_sampling_writes_portable_paths_from_legacy_absolute_records(bundle, tmp
                 "training_dataset_sampler": {
                     "group_columns": ["id"],
                     "stratify_columns": [],
-                    "oversampling_rule": "scripts.sample_training_dataset:compute_oversampling",
+                    "oversampling_rule": "smartrodent.curation.oversampling:compute_oversampling",
                 }
             },
         },
     )
 
-    sample_training_dataset.main(config)
+    invoke("sample", config)
 
     moved_root = move_bundle(dataset_root)
     for species, original in records_by_species.items():
@@ -227,3 +226,38 @@ def test_sampling_writes_portable_paths_from_legacy_absolute_records(bundle, tmp
             pd.read_csv(moved_root / split_root.name / species / "records.csv"),
             input_records[species],
         )
+
+
+def test_sample_snapshots_the_oversampling_rule_source(bundle, tmp_path):
+    """The source defining the configured rule is copied, for traceability (U6)."""
+    dataset_root, records_by_species = bundle
+    split_root = dataset_root / "stage6_split"
+    input_records = {}
+    for species, records in records_by_species.items():
+        frame = records.copy()
+        frame["dataset_split"] = (["train", "validation", "test"] * 2)[: len(frame)]
+        input_records[species] = frame
+    write_stage_records(split_root, input_records)
+    sampled_root = dataset_root / "stage7_sampled"
+    config = write_stage_config(
+        tmp_path / "sample.yaml",
+        {
+            "paths": {
+                "training_dataset_sampler_input": str(split_root),
+                "training_dataset_sampler_output": str(sampled_root),
+            },
+            "data": {
+                "training_dataset_sampler": {
+                    "group_columns": ["id"],
+                    "stratify_columns": [],
+                    "oversampling_rule": "smartrodent.curation.oversampling:compute_oversampling",
+                }
+            },
+        },
+    )
+
+    invoke("sample", config)
+
+    snapshot = sampled_root / "oversampling.py"
+    assert snapshot.is_file()
+    assert snapshot.read_bytes() == Path(oversampling_module.__file__).read_bytes()
