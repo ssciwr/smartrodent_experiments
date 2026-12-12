@@ -1,7 +1,6 @@
-"""One StageStudy serves both stages: encoder identity on resume, no partial promotion."""
+"""One Study serves both stages: encoder identity on resume, no partial promotion."""
 
 import pytest
-import torch
 import yaml
 from classifier_task_test_support import (
     classifier_document,
@@ -11,8 +10,9 @@ from classifier_task_test_support import (
 )
 from study_test_support import grid, study_report
 
-from smartrodent.stages import CLASSIFIER, SUPCON
-from smartrodent.training_studies import StageStudy, is_study_configuration
+from smartrodent.training.lightning.classifier_training import ClassifierExperiment
+from smartrodent.training.lightning.supcon_training import SupConExperiment
+from smartrodent.training.study.study import Study, is_study_configuration
 
 ONNX = {"dynamic": True, "simplify": False}
 METRICS = {"f1": {"name": "f1_score", "parameters": {"average": "macro"}}}
@@ -26,16 +26,7 @@ from mlflow.exceptions import MlflowException
 
 LR_CHOICES = "!suggest-categorical {choices: [0.0, 0.05]}"
 
-
-@pytest.fixture(autouse=True, scope="module")
-def bounded_cpu_threads():
-    """Keep short CPU runs fast and restore the caller's thread count."""
-    previous = torch.get_num_threads()
-    torch.set_num_threads(2)
-    try:
-        yield
-    finally:
-        torch.set_num_threads(previous)
+pytestmark = pytest.mark.usefixtures("bounded_cpu_threads")
 
 
 @pytest.fixture
@@ -49,9 +40,6 @@ def encoders(tmp_path):
 
 def _study(tmp_path, checkpoint, **tuning):
     """A classifier study over the learning rate on a fixed encoder checkpoint."""
-    from smartrodent.stages import CLASSIFIER
-    from smartrodent.training_studies import StageStudy
-
     document = classifier_document(
         tmp_path / "a",
         encoder={"checkpoint": str(checkpoint)},
@@ -61,7 +49,9 @@ def _study(tmp_path, checkpoint, **tuning):
     document["tuning"] = grid(
         storage=f"sqlite:///{tmp_path / 'optuna.db'}", load_if_exists=True, **tuning
     )
-    return StageStudy(CLASSIFIER, tagged_document(document, LR=LR_CHOICES))
+    return Study.from_document(
+        ClassifierExperiment, tagged_document(document, LR=LR_CHOICES)
+    )
 
 
 def test_resume_with_a_different_encoder_checkpoint_is_refused(tmp_path, encoders):
@@ -91,12 +81,6 @@ def test_resume_keeps_the_identity_when_an_unchanged_encoder_file_moves(
 
 def test_supcon_and_classifier_studies_are_the_same_class(tmp_path):
     """No stage-specific study subclasses remain."""
-    from smartrodent import training_studies
-    from smartrodent.stages import SUPCON
-    from smartrodent.training_studies import StageStudy
-
-    assert not hasattr(training_studies, "SupConStudy")
-    assert not hasattr(training_studies, "ClassifierStudy")
     document = supcon_document(
         tmp_path,
         output_directory=str(tmp_path / "study"),
@@ -104,7 +88,15 @@ def test_supcon_and_classifier_studies_are_the_same_class(tmp_path):
     )
     document["tuning"] = grid()
 
-    result = StageStudy(SUPCON, tagged_document(document, LR=LR_CHOICES)).run()
+    checkpoint = tmp_path / "irrelevant.ckpt"
+    checkpoint.write_bytes(b"not a real checkpoint")
+    classifier_study = _study(tmp_path, checkpoint)
+    supcon_study = Study.from_document(
+        SupConExperiment, tagged_document(document, LR=LR_CHOICES)
+    )
+    assert type(supcon_study) is type(classifier_study) is Study
+
+    result = supcon_study.run()
 
     assert result.selected.tracked_metric == "supcon_loss_mean"
     assert result.selected.best_value == min(r.best_value for r in result.results)
@@ -112,9 +104,6 @@ def test_supcon_and_classifier_studies_are_the_same_class(tmp_path):
 
 def test_failed_study_cannot_promote_a_partial_winner(tmp_path, mlflow_store):
     """An unexpected failure in a later trial leaves the champion alias unset."""
-    from smartrodent.stages import CLASSIFIER
-    from smartrodent.training_studies import StageStudy
-
     document = classifier_document(
         tmp_path / "a",
         optimizer={"name": "SGD", "parameters": {"lr": "__LR__"}},
@@ -123,7 +112,9 @@ def test_failed_study_cannot_promote_a_partial_winner(tmp_path, mlflow_store):
     )
     # Trial 0 completes and registers; the pruner then fails the second trial.
     document["tuning"] = grid(pruner={"name": f"{MODULE}:ExplodingPruner"})
-    study = StageStudy(CLASSIFIER, tagged_document(document, LR=LR_CHOICES))
+    study = Study.from_document(
+        ClassifierExperiment, tagged_document(document, LR=LR_CHOICES)
+    )
 
     with pytest.raises(RuntimeError, match="pruner failure"):
         study.run()
@@ -154,20 +145,20 @@ def _study_document(tmp_path, **changes):
 def test_study_document_must_be_a_complete_mapping(tmp_path):
     """A study needs a mapping, a tuning section and an output directory."""
     with pytest.raises(ValueError, match="mapping"):
-        StageStudy(SUPCON, [])
+        Study.from_document(SupConExperiment, [])
     document = _study_document(tmp_path)
     without_tuning = {k: v for k, v in document.items() if k != "tuning"}
     with pytest.raises(ValueError, match="tuning"):
-        StageStudy(SUPCON, without_tuning)
+        Study.from_document(SupConExperiment, without_tuning)
     without_output = {k: v for k, v in document.items() if k != "output_directory"}
     with pytest.raises(ValueError, match="output_directory"):
-        StageStudy(SUPCON, without_output)
+        Study.from_document(SupConExperiment, without_output)
 
 
 def test_tracked_study_opens_one_parent_run_for_its_trials(tmp_path, tracking_store):
     """The parent run and both trial runs are recorded; the winner is reported."""
     document = _study_document(tmp_path, mlflow=tracking_store.configuration)
-    study = StageStudy(SUPCON, document)
+    study = Study.from_document(SupConExperiment, document)
     study.preflight()
     result = study.run()
 
@@ -191,7 +182,7 @@ def test_study_from_yaml_and_detection(tmp_path):
         + yaml.safe_dump({"tuning": grid()})
     )
     assert is_study_configuration(tagged)
-    assert StageStudy.from_yaml(SUPCON, tagged).reference.output_directory.name
+    assert Study.from_yaml(SupConExperiment, tagged).reference.output_directory.name
 
 
 def test_inputs_inside_the_study_directory_are_rejected(tmp_path):
@@ -199,7 +190,7 @@ def test_inputs_inside_the_study_directory_are_rejected(tmp_path):
     document = _study_document(tmp_path)
     document["model_card_template"] = str(tmp_path / "study" / "template.yaml")
     with pytest.raises(ValueError, match="study output directory"):
-        StageStudy(SUPCON, document)
+        Study.from_document(SupConExperiment, document)
 
 
 def test_invalid_sampled_combinations_fail_one_trial_not_the_study(tmp_path):
@@ -212,8 +203,8 @@ def test_invalid_sampled_combinations_fail_one_trial_not_the_study(tmp_path):
         freeze={"prefixes": ["first"], "batchnorm": "eval"},
     )
     document["tuning"] = grid()
-    study = StageStudy(
-        CLASSIFIER,
+    study = Study.from_document(
+        ClassifierExperiment,
         tagged_document(
             document,
             ENCODER="!suggest-categorical {choices: "

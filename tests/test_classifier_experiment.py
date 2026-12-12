@@ -1,32 +1,25 @@
 """Classifier experiments: metrics, export and run paths."""
 
+import subprocess
+
 import onnxruntime
 import pytest
-import torch
+import yaml
 from classifier_task_test_support import (
     CLASS_NAMES,
     classifier_document,
     sample_inputs,
 )
 
-from smartrodent.classifier_training import ClassifierExperiment
-from smartrodent.stage_configurations import (
+from smartrodent.training.lightning.classifier_training import ClassifierExperiment
+from smartrodent.training.lightning.configuration import (
     ClassifierConfiguration,
 )
 
 ONNX = {"dynamic": True, "simplify": False}
 METRICS = {"f1": {"name": "f1_score", "parameters": {"average": "macro"}}}
 
-
-@pytest.fixture(autouse=True, scope="module")
-def bounded_cpu_threads():
-    """Keep short CPU runs fast and restore the caller's thread count."""
-    previous = torch.get_num_threads()
-    torch.set_num_threads(2)
-    try:
-        yield
-    finally:
-        torch.set_num_threads(previous)
+pytestmark = pytest.mark.usefixtures("bounded_cpu_threads")
 
 
 def test_classifier_tracks_a_sklearn_metric_and_exports_onnx(tmp_path):
@@ -68,6 +61,21 @@ def test_classifier_without_validation_tracks_the_training_loss(tmp_path):
         ClassifierConfiguration.from_mapping(document)
     ).run_with_result()
     assert result.validation_dataset is None
+
+
+def test_untracked_run_does_not_require_a_git_checkout(tmp_path, monkeypatch):
+    """B8: training without MLflow tracking must not require a Git checkout."""
+
+    def _missing_git(*args, **kwargs):
+        raise FileNotFoundError("git")
+
+    monkeypatch.setattr(subprocess, "run", _missing_git)
+    configuration = ClassifierConfiguration.from_mapping(classifier_document(tmp_path))
+
+    ClassifierExperiment(configuration).run_with_result()
+
+    card = yaml.safe_load(configuration.artifacts.card_yaml.read_text())
+    assert card["provenance"]["git_commit"] is None
 
 
 def test_an_empty_class_directory_is_rejected(tmp_path):

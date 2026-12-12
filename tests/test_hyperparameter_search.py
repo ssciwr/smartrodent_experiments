@@ -2,8 +2,8 @@
 
 Trial execution is replaced by a scripted runner here; YAML loading, search-space
 resolution, Optuna sampling/pruning/storage, and report writing stay real.
-Search-space tags are tested in ``test_search_space.py``; trainer-specific
-integration lives in ``test_training_studies.py``.
+Search-space tags are tested in ``test_search_space.py``; Lightning stage
+integration lives in ``test_stage_study.py``.
 """
 
 import time
@@ -12,16 +12,13 @@ from types import SimpleNamespace
 
 import optuna
 import pytest
+import yaml
 from study_test_support import STUDY_NAME, load_tagged_yaml, study_report, tuning
 
-from smartrodent.experiment_results import ExperimentResult
-from smartrodent.hyperparameter_search import (
-    HyperparameterStudy,
-    StudyConfiguration,
-    StudyObjective,
-    TrialConfigurationError,
-)
-from smartrodent.search_space import SearchSpace
+from smartrodent.training.study.configuration import StudyConfiguration
+from smartrodent.training.study.search_space import SearchSpace
+from smartrodent.training.study.study import Study, TrialConfigurationError
+from smartrodent.training.types import Objective, TrainingResult
 
 # --------------------------------------------------------------------------------------
 # Study settings (the `tuning:` section)
@@ -85,7 +82,7 @@ class ScriptedRunner:
         epoch_values: Maps a resolved document to per-epoch values reported to the hook.
         failures: Call index -> exception to raise instead of training.
         mode: Reported tracked mode.
-        overrides: Call index -> ExperimentResult fields replacing the defaults.
+        overrides: Call index -> TrainingResult fields replacing the defaults.
         on_call: Called with (call index, trial directory) before anything else.
     """
 
@@ -131,7 +128,7 @@ class ScriptedRunner:
             "tracked_mode": self.mode,
             "validation_dataset": self.validation,
         }
-        result = ExperimentResult(**{**fields, **self.overrides.get(index, {})})
+        result = TrainingResult(**{**fields, **self.overrides.get(index, {})})
         self.results.append(result)
         return result
 
@@ -143,16 +140,13 @@ def study_case(tmp_path):
     def build(runner=None, *, mode="max", space=SPACE, root="study", **study_settings):
         validation = tmp_path / "val"
         runner = runner if runner is not None else ScriptedRunner(validation, mode=mode)
-        study = HyperparameterStudy(
+        study = Study(
             SearchSpace.from_document(load_tagged_yaml(space)),
             StudyConfiguration.from_mapping(tuning(**study_settings)),
             runner,
             output_directory=tmp_path / root,
-            objective=StudyObjective(
-                tracked_metric="balanced_accuracy",
-                tracked_mode=mode,
-                validation_dataset=validation,
-            ),
+            objective=Objective("balanced_accuracy", mode),
+            validation_dataset=validation,
         )
         return SimpleNamespace(
             study=study, runner=runner, root=tmp_path / root, validation=validation
@@ -295,12 +289,15 @@ def test_anticipated_trial_failures_are_recorded_and_the_study_continues(
     assert trials[0]["error"] is None and trials[1]["result"] is None
 
 
-def test_a_study_objective_requires_a_validation_split():
+def test_a_study_requires_a_validation_split():
     """Ranking training-only runs is rejected: a study needs validation to rank trials."""
     with pytest.raises(ValueError, match="validation"):
-        StudyObjective(
-            tracked_metric="supcon_loss_mean",
-            tracked_mode="min",
+        Study(
+            SearchSpace.from_document(load_tagged_yaml(SPACE)),
+            StudyConfiguration.from_mapping(tuning()),
+            ScriptedRunner(None),
+            output_directory="study",
+            objective=Objective("supcon_loss_mean", "min"),
             validation_dataset=None,
         )
 
@@ -525,14 +522,15 @@ def test_resuming_with_a_different_objective_fails_before_any_trial(
         }
     )
     runner = ScriptedRunner(values["validation_dataset"])
-    study = HyperparameterStudy(
+    study = Study(
         SearchSpace.from_document(load_tagged_yaml(SPACE)),
         StudyConfiguration.from_mapping(
             tuning(n_trials=1, storage=storage, load_if_exists=True)
         ),
         runner,
         output_directory=tmp_path / "study",
-        objective=StudyObjective(**values),
+        objective=Objective(values["tracked_metric"], values["tracked_mode"]),
+        validation_dataset=values["validation_dataset"],
     )
     with pytest.raises(ValueError, match="objective"):
         study.run()
@@ -552,16 +550,13 @@ def test_another_study_cannot_reuse_an_output_directory(study_case, tmp_path):
 
 def _identity_study(tmp_path, runner, identity, **settings):
     """A real study over SPACE with an extra stored identity."""
-    return HyperparameterStudy(
+    return Study(
         SearchSpace.from_document(load_tagged_yaml(SPACE)),
         StudyConfiguration.from_mapping(tuning(**settings)),
         runner,
         output_directory=tmp_path / "study",
-        objective=StudyObjective(
-            tracked_metric="balanced_accuracy",
-            tracked_mode="max",
-            validation_dataset=tmp_path / "val",
-        ),
+        objective=Objective("balanced_accuracy", "max"),
+        validation_dataset=tmp_path / "val",
         identity=identity,
     )
 
@@ -610,3 +605,98 @@ def test_preflight_reports_conflicts_without_running_or_recording_anything(
         ).study.preflight()
     study_case(n_trials=1, storage=storage, load_if_exists=True).study.preflight()
     assert len(optuna.load_study(study_name=STUDY_NAME, storage=storage).trials) == 1
+
+
+class _PlainConfiguration:
+    """A configuration with nothing Lightning-specific, built by a document's ``x``."""
+
+    def __init__(self, x: float, directory: Path, validation: Path):
+        self.x, self.directory, self.validation = x, directory, validation
+        self.objective = Objective("score", "max")
+        self.validation_dataset = validation
+
+    def input_files(self) -> tuple:
+        """No inputs to protect."""
+        return ()
+
+
+class PlainTrainable:
+    """The minimal non-Lightning object satisfying `study.Trainable`.
+
+    No import of `smartrodent.training.lightning` anywhere in this class or its
+    configuration: Study drives it through the three protocol members alone.
+    """
+
+    def __init__(self, validation: Path):
+        self.validation = validation
+
+    def protected(self) -> tuple[str, ...]:
+        """Nothing is reserved."""
+        return ()
+
+    def configure(self, document: dict, directory: Path) -> _PlainConfiguration:
+        """Build the plain configuration directly from the document."""
+        return _PlainConfiguration(document["x"], directory, self.validation)
+
+    def train(self, configuration, epoch_callback, **_ignored) -> TrainingResult:
+        """Report `x` itself as the tracked value; no model, no file I/O."""
+        configuration.directory.mkdir(parents=True)
+        best = configuration.directory / "best.pt"
+        best.write_text("plain")
+        return TrainingResult(
+            output_directory=configuration.directory,
+            last_checkpoint=best,
+            best_checkpoint=best,
+            best_epoch=1,
+            best_value=configuration.x,
+            tracked_metric="score",
+            tracked_mode="max",
+            validation_dataset=configuration.validation,
+        )
+
+
+def test_training_study_module_imports_no_framework():
+    """`study.py` itself names no framework: the only coupling is the Trainable protocol (D16)."""
+    import smartrodent.training.study.study as study_module
+
+    source = Path(study_module.__file__).read_text(encoding="utf-8")
+    assert "smartrodent.training.lightning" not in source
+    assert "smartrodent.training.ultralytics" not in source
+
+
+def test_a_study_runs_a_minimal_non_lightning_trainable(tmp_path):
+    """Study is coupled to a framework through the Trainable protocol alone (D16)."""
+    body = yaml.safe_dump(
+        {"output_directory": str(tmp_path / "study"), "tuning": tuning(n_trials=3)}
+    )
+    text = "x: !suggest-float {low: 0.0, high: 1.0}\n" + body
+    document = load_tagged_yaml(text)
+    result = Study.from_document(PlainTrainable(tmp_path / "val"), document).run()
+
+    assert result.selected is not None
+    assert result.selected.best_value == max(item.best_value for item in result.results)
+
+
+class _FailingTrainable(PlainTrainable):
+    """A Trainable whose `train` fails for reasons that have nothing to do with
+    the sampled configuration, e.g. a real training or publication error."""
+
+    def train(self, configuration, epoch_callback, **_ignored):
+        raise ValueError("a training-time failure, not a bad sample")
+
+
+def test_a_training_time_error_stops_the_study_instead_of_failing_one_trial(tmp_path):
+    """Only an invalid *configuration* is a per-trial failure; a training error must
+    propagate and stop the study, not be misreported as a bad sample (see the TR1
+    review: `Study` must not wrap `Trainable.train` in the same except as `configure`)."""
+    body = yaml.safe_dump(
+        {"output_directory": str(tmp_path / "study"), "tuning": tuning(n_trials=3)}
+    )
+    text = "x: !suggest-float {low: 0.0, high: 1.0}\n" + body
+    document = load_tagged_yaml(text)
+
+    with pytest.raises(ValueError, match="training-time failure"):
+        Study.from_document(_FailingTrainable(tmp_path / "val"), document).run()
+
+    # Stopped after the first trial; it was not swallowed and retried three times.
+    assert len(study_report(tmp_path / "study")["trials"]) == 1

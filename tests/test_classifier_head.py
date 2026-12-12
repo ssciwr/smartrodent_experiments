@@ -17,7 +17,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from torch import nn
 
-from smartrodent.classifier_task import ClassifierTask
+from smartrodent.training.lightning.classifier_task import ClassifierTask
 
 ARCHITECTURE = {
     "nc": 2,
@@ -26,16 +26,7 @@ ARCHITECTURE = {
 }
 LABELS = {"mouse": 0, "rat": 1}
 
-
-@pytest.fixture(autouse=True, scope="module")
-def bounded_cpu_threads():
-    """Keep short CPU runs fast and restore the caller's thread count."""
-    previous = torch.get_num_threads()
-    torch.set_num_threads(2)
-    try:
-        yield
-    finally:
-        torch.set_num_threads(previous)
+pytestmark = pytest.mark.usefixtures("bounded_cpu_threads")
 
 
 def _spec(**parameters) -> dict:
@@ -87,8 +78,8 @@ def native_initializations(monkeypatch):
 @pytest.fixture(params=["supcon", "ultralytics"])
 def encoder_source(request, tmp_path):
     """The same contracts for an encoder from a SupCon ``.ckpt`` and from a native file."""
-    from smartrodent.encoders import YoloEncoder
-    from smartrodent.supcon_task import SupConTask
+    from smartrodent.training.lightning.encoders import YoloEncoder
+    from smartrodent.training.lightning.supcon_task import SupConTask
 
     if request.param == "supcon":
         _, result = train_supcon(tmp_path, encoder=_spec(architecture=ARCHITECTURE))
