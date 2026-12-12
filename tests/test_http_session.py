@@ -6,7 +6,7 @@ from http_test_support import DROP
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from smartrodent.http_session import retrying_session
+from smartrodent.acquisition.http_session import retrying_session
 
 
 @settings(max_examples=25, deadline=None)
