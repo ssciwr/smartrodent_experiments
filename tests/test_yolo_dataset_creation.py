@@ -16,12 +16,12 @@ from hypothesis import strategies as st
 from PIL import Image
 from speciesnet_test_support import SpeciesNetDetectorStub, SpeciesNetStub, detection
 
-from smartrodent import yolo_dataset_creation
-from smartrodent.yolo_dataset_creation import (
+from smartrodent.cropping import detectors, yolo_dataset_creation
+from smartrodent.cropping.configuration import DatasetCreationPlan
+from smartrodent.cropping.detectors import SpeciesNetDetector
+from smartrodent.cropping.yolo_dataset_creation import (
     ClassifierLayout,
-    DatasetCreationPlan,
     DetectorLayout,
-    SpeciesNetDetector,
     YoloDatasetCreator,
     load_split_records,
 )
@@ -307,6 +307,40 @@ def test_results_preserve_full_paths_and_extract_independent_crops(images):
         )
 
 
+def test_padding_grows_the_box_symmetrically_around_its_center(images):
+    """Padding widens a box around its own center, not just toward one corner."""
+    detector = SpeciesNetDetector(model=stub_for(images[:1]), pad_width=0.2)
+
+    (record,) = detector.detect(images[:1])[str(images[0])]
+
+    assert record["bbox"] == pytest.approx([0.2, 0.2, 0.6, 0.6])
+    assert record["crop"].size == (12, 6)
+
+
+@pytest.mark.parametrize(
+    ("pad", "expected_bbox"),
+    [
+        (1.0, [0.6, 0.6, 0.4, 0.4]),  # shifted inward from a corner, size kept
+        (10.0, [0.0, 0.0, 1.0, 1.0]),  # capped at the full image
+    ],
+)
+def test_padding_near_an_edge_is_clamped_to_the_image(images, pad, expected_bbox):
+    """A box near an edge is shifted to fit, and padding cannot exceed the image."""
+    predictions = [
+        {
+            "filepath": str(images[0]),
+            "detections": [detection(0.9, bbox=(0.8, 0.8, 0.2, 0.2))],
+        }
+    ]
+    detector = SpeciesNetDetector(
+        model=SpeciesNetStub(predictions), pad_width=pad, pad_height=pad
+    )
+
+    (record,) = detector.detect(images[:1])[str(images[0])]
+
+    assert record["bbox"] == pytest.approx(expected_bbox)
+
+
 def test_confidence_boundary_and_allowed_labels_are_respected(images):
     """The confidence boundary is inclusive and non-animal boxes are excluded."""
     predictions = [
@@ -376,8 +410,8 @@ def test_model_is_loaded_lazily_once_and_reused(monkeypatch, images, model_name)
     """Successive calls reuse one detector loaded with the configured identifier."""
     constructor = Mock(return_value=stub_for(images))
     # Patch the external SDK symbols where the library imports them.
-    monkeypatch.setattr(yolo_dataset_creation, "SpeciesNet", constructor)
-    monkeypatch.setattr(yolo_dataset_creation, "DEFAULT_MODEL", "test-default")
+    monkeypatch.setattr(detectors, "SpeciesNet", constructor)
+    monkeypatch.setattr(detectors, "DEFAULT_MODEL", "test-default")
 
     detector = SpeciesNetDetector(model_name=model_name)
     assert detector.detect([]) == {}
@@ -394,7 +428,7 @@ def test_model_is_loaded_lazily_once_and_reused(monkeypatch, images, model_name)
 
 def test_injected_model_is_used_instead_of_loading_one(monkeypatch, images):
     constructor = Mock(side_effect=AssertionError("Injected model must be reused"))
-    monkeypatch.setattr(yolo_dataset_creation, "SpeciesNet", constructor)
+    monkeypatch.setattr(detectors, "SpeciesNet", constructor)
     detector = SpeciesNetDetector(model=stub_for(images))
 
     for _ in range(2):
@@ -504,7 +538,7 @@ def test_preparing_a_creator_loads_no_model_and_writes_nothing(
 ):
     """Input setup reads records only; inference and output wait for ``create``."""
     monkeypatch.setattr(
-        yolo_dataset_creation, "SpeciesNet", Mock(side_effect=AssertionError("load"))
+        detectors, "SpeciesNet", Mock(side_effect=AssertionError("load"))
     )
     output = tmp_path / "output"
 
@@ -519,6 +553,23 @@ def test_preparing_a_creator_loads_no_model_and_writes_nothing(
     assert creator.class_names == ["shrew", "mouse"]
     assert len(creator.records_by_species["mouse"]) == 2
     assert not output.exists()
+
+
+def test_direct_construction_no_longer_validates_argument_types(
+    creator_input, tmp_path
+):
+    """V12: validation moved to DatasetCreationPlan; a direct call trusts its caller.
+
+    A non-numeric batch_size is accepted at construction (no second, redundant
+    validation layer) and only fails later, when it is actually used.
+    """
+    creator = make_creator(
+        creator_input, tmp_path / "output", batch_size="not-a-number"
+    )
+
+    assert creator.batch_size == "not-a-number"
+    with pytest.raises(TypeError, match="cannot be interpreted as an integer"):
+        creator.create()
 
 
 def test_detector_layout_symlinks_sources_and_writes_yolo_labels(
@@ -1059,7 +1110,13 @@ def test_classifier_output_loads_through_real_ultralytics_dataset(
 
 
 def write_plan(
-    config_dir, datasets, *, layout="detector", batch_size=32, **detector_parameters
+    config_dir,
+    datasets,
+    *,
+    layout="detector",
+    batch_size=32,
+    detector_name="SpeciesNetDetector",
+    **detector_parameters,
 ):
     """Write a dataset-creation configuration and return its path."""
     config_path = config_dir / "creator.yaml"
@@ -1067,7 +1124,7 @@ def write_plan(
         yaml.safe_dump(
             {
                 "detector": {
-                    "name": "SpeciesNetDetector",
+                    "name": detector_name,
                     "parameters": detector_parameters,
                 },
                 "layout": layout,
@@ -1085,7 +1142,7 @@ def test_configured_creators_keep_class_order_and_load_no_model(
 ):
     """Preparing configured creators reads records in class order and loads no model."""
     monkeypatch.setattr(
-        yolo_dataset_creation, "SpeciesNet", Mock(side_effect=AssertionError("load"))
+        detectors, "SpeciesNet", Mock(side_effect=AssertionError("load"))
     )
     output = tmp_path / "stage8_yolo_dataset"
     config_path = write_plan(
@@ -1139,12 +1196,59 @@ def test_configuration_cannot_inject_a_detector_instance(creator_input, tmp_path
         DatasetCreationPlan.from_yaml(config_path)
 
 
+def test_configured_detector_rejects_a_name_defined_only_in_the_creator_module(
+    creator_input, tmp_path, monkeypatch
+):
+    """Bare names resolve in ``detectors``, not in the creator module (U3)."""
+
+    class LocalDetector:
+        def detect(self, image_paths):
+            return {}
+
+    monkeypatch.setattr(
+        yolo_dataset_creation, "LocalDetector", LocalDetector, raising=False
+    )
+    config_path = write_plan(
+        tmp_path,
+        [
+            {
+                "path_to_image_data": str(creator_input),
+                "dataset_output_path": str(tmp_path / "out"),
+            }
+        ],
+        detector_name="LocalDetector",
+    )
+
+    with pytest.raises(ValueError, match="LocalDetector"):
+        DatasetCreationPlan.from_yaml(config_path)
+
+
+def test_configured_detector_builds_from_a_module_attr_path(creator_input, tmp_path):
+    """A dotted ``module:attr`` detector still builds after the split (U3)."""
+    config_path = write_plan(
+        tmp_path,
+        [
+            {
+                "path_to_image_data": str(creator_input),
+                "dataset_output_path": str(tmp_path / "out"),
+            }
+        ],
+        detector_name="smartrodent.cropping.detectors:SpeciesNetDetector",
+        model_name="custom-speciesnet",
+    )
+
+    (creator,) = DatasetCreationPlan.from_yaml(config_path).creators()
+
+    assert isinstance(creator.detector, SpeciesNetDetector)
+    assert creator.detector.model_name == "custom-speciesnet"
+
+
 def test_one_detector_is_shared_by_every_configured_dataset(
     creator_input, images, tmp_path, monkeypatch
 ):
     """Weights load once per plan, not once per dataset."""
     constructor = Mock(return_value=stub_for(images))
-    monkeypatch.setattr(yolo_dataset_creation, "SpeciesNet", constructor)
+    monkeypatch.setattr(detectors, "SpeciesNet", constructor)
     outputs = [tmp_path / "first", tmp_path / "second"]
     config_path = write_plan(
         tmp_path,
@@ -1179,7 +1283,7 @@ def test_configured_filtering_controls_created_dataset(
         detection(0.7, label="human"),
         detection(0.95, label="animal"),
     )
-    monkeypatch.setattr(yolo_dataset_creation, "SpeciesNet", lambda *a, **k: model)
+    monkeypatch.setattr(detectors, "SpeciesNet", lambda *a, **k: model)
     output = tmp_path / "configured_output"
     config_path = write_plan(
         tmp_path,

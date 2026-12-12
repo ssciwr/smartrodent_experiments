@@ -1,4 +1,4 @@
-# Run: python scripts/create_yolo_dataset.py configs/create_yolo_classifier_dataset.yaml
+# Run: smartrodent create-dataset configs/create_yolo_classifier_dataset.yaml
 # Reads already-split per-species records.csv files and saves inferred animal crops.
 # Paths are relative to the working directory (normally the project root).
 # Output layout: saved animal crops, one directory per class and split.
@@ -9,7 +9,7 @@ class_names: null
 # Source rows per inference batch; bounds the crops held in memory.
 batch_size: 64
 detector:
-  # Detector class in smartrodent.yolo_dataset_creation, or "module:Class".
+  # Detector class in smartrodent.cropping.detectors, or "module:Class".
   name: SpeciesNetDetector
   parameters:
     # Explicitly use the SpeciesNet version configured on the development branch.
@@ -19,6 +19,10 @@ detector:
     confidence_threshold: 0.45
     allowed_classes: [animal]
     iou_threshold: 0.45
+    # Grows each box by this fraction of its own size, split evenly around its
+    # center, before cropping. 0.0 (the default) leaves the detected box as is.
+    # pad_width: 0.0
+    # pad_height: 0.0
 datasets: # One entry per dataset: its input records and output root.
   - path_to_image_data: datasets/stage7_filtered_data_downsampled_srilanka_50
     dataset_output_path: datasets/stage8_yolo_classifier_srilanka_50
