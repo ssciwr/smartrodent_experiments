@@ -1,4 +1,4 @@
-# python scripts/train_classifier.py configs/train_classifier_config.yaml
+# smartrodent train-classifier configs/train_classifier_config.yaml
 # One run, or with a `tuning:` section an Optuna study over the tagged values:
 #   !suggest-float {low, high, step?, log?} | !suggest-int {low, high, step?, log?}
 #   | !suggest-categorical {choices: [...]} (any YAML values).
@@ -139,7 +139,6 @@ mlflow: # Tracking settings | null (disabled).
   tracking_uri: sqlite:///mlflow.db
   experiment_name: lightning_classify_augmentation_study
   registered_model_name: # Nonempty model name | null (no registration; keeps trials out of the registry).
-  model_artifact_name: species-classifier-xl-augmentation-study
   champion_alias: champion
   dataset_revision: <revision>
 

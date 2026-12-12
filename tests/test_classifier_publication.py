@@ -4,7 +4,6 @@ from pathlib import Path
 
 import mlflow
 import pytest
-import torch
 import yaml
 from classifier_task_test_support import (
     CLASS_NAMES,
@@ -13,12 +12,12 @@ from classifier_task_test_support import (
     supcon_document,
 )
 
-from smartrodent.classifier_training import ClassifierExperiment
-from smartrodent.stage_configurations import (
+from smartrodent.training.lightning.classifier_training import ClassifierExperiment
+from smartrodent.training.lightning.configuration import (
     ClassifierConfiguration,
     SupConConfiguration,
 )
-from smartrodent.supcon_training import SupConExperiment
+from smartrodent.training.lightning.supcon_training import SupConExperiment
 
 ONNX = {"dynamic": True, "simplify": False}
 METRICS = {"f1": {"name": "f1_score", "parameters": {"average": "macro"}}}
@@ -34,22 +33,15 @@ from mlflow import MlflowClient
 # a change to the new code cannot silently change what the tests compare against.
 CE_IDENTITY = {"function": "torch.nn.functional.cross_entropy", "reduction": "mean"}
 
-
-@pytest.fixture(autouse=True, scope="module")
-def bounded_cpu_threads():
-    """Keep short CPU runs fast and restore the caller's thread count."""
-    previous = torch.get_num_threads()
-    torch.set_num_threads(2)
-    try:
-        yield
-    finally:
-        torch.set_num_threads(previous)
+pytestmark = pytest.mark.usefixtures("bounded_cpu_threads")
 
 
 def _experiment(tmp_path, store, **overrides):
     """Prepare a tiny registered classifier experiment."""
-    from smartrodent.classifier_training import ClassifierExperiment
-    from smartrodent.stage_configurations import ClassifierConfiguration
+    from smartrodent.training.lightning.classifier_training import ClassifierExperiment
+    from smartrodent.training.lightning.configuration import (
+        ClassifierConfiguration,
+    )
 
     document = classifier_document(tmp_path, mlflow=store.configuration, **overrides)
     return ClassifierExperiment(ClassifierConfiguration.from_mapping(document))
@@ -108,6 +100,47 @@ def test_an_old_format_champion_is_compared_with_the_new_result(
     )
 
 
+def test_a_standalone_run_through_run_stage_still_becomes_champion(
+    tmp_path, mlflow_store
+):
+    """``run_stage``'s single-run branch promotes exactly like a direct ``run_with_result``.
+
+    ``StageExperiment.train`` always trains with ``defer_promotion=True`` (so a
+    study compares only its winner); a standalone run has no study collecting
+    it afterward, so ``run_stage`` must call ``promote`` itself.
+    """
+    from smartrodent.training.pipelines.pipelines import run_stage
+
+    document = classifier_document(tmp_path, mlflow=mlflow_store.configuration)
+
+    result = run_stage(ClassifierExperiment, document)
+
+    assert result.registered_model_version is not None
+    assert _champion(mlflow_store) == result.registered_model_version
+
+
+def test_a_standalone_run_through_run_stage_keeps_its_own_version_when_it_loses(
+    tmp_path, mlflow_store
+):
+    """Losing to an incumbent champion must not overwrite the run's own registered version.
+
+    ``ModelRegistry.promote`` returns the retained-or-promoted champion, which
+    is the *incumbent's* version when the incumbent wins — that must never be
+    written back into ``result.registered_model_version`` (which reports this
+    run's own registration), mirroring ``_run_classifier_stage``'s split
+    between a result's own version and ``registered_champion_version``.
+    """
+    from smartrodent.training.pipelines.pipelines import run_stage
+
+    old = _register_old_champion(tmp_path, mlflow_store, best_value=-1.0)
+    document = classifier_document(tmp_path, mlflow=mlflow_store.configuration)
+
+    result = run_stage(ClassifierExperiment, document)
+
+    assert result.registered_model_version not in (None, old)
+    assert _champion(mlflow_store) == old
+
+
 def test_new_versions_carry_the_unchanged_comparison_tags(tmp_path, mlflow_store):
     """Published tags keep the names and formats later releases compare against."""
     result = _experiment(tmp_path, mlflow_store).run_with_result()
@@ -155,12 +188,13 @@ def test_a_single_pipeline_classifier_run_is_compared_with_the_historical_champi
 ):
     """Without a study, the pipeline's one classifier still faces the champion."""
 
-    from smartrodent.two_stage_training import TwoStageConfiguration, TwoStageExperiment
+    from smartrodent.training.pipelines.configuration import TwoStageConfiguration
+    from smartrodent.training.pipelines.pipelines import run_two_stage
 
     old = _register_old_champion(tmp_path, mlflow_store, best_value=-1.0)
     document = pipeline_document(tmp_path, mlflow=mlflow_store.configuration)
 
-    result = TwoStageExperiment(TwoStageConfiguration.from_mapping(document)).run()
+    result = run_two_stage(TwoStageConfiguration.from_mapping(document))
 
     summary = yaml.safe_load(
         (Path(document["output_directory"]) / "selection.yaml").read_text()
@@ -247,9 +281,10 @@ def test_unregistered_tracked_run_logs_its_best_artifacts(tmp_path, tracking_sto
 
 def test_mlflow_runs_must_be_owned_and_explicit(tmp_path, tracking_store, monkeypatch):
     """Resumption by environment, unrelated active runs and absent parents are refused."""
-    from smartrodent.experiment_support import MlflowConfiguration
+    from smartrodent.training.mlops.configuration import MlflowConfiguration
+    from smartrodent.training.mlops.tracking import Tracking
 
-    settings = MlflowConfiguration.from_mapping(tracking_store.configuration)
+    settings = Tracking(MlflowConfiguration.from_mapping(tracking_store.configuration))
     with pytest.raises(ValueError, match="parent run"):
         settings.start_run("child", parent_run_id="absent")
     with mlflow.start_run(), pytest.raises(ValueError, match="unrelated"):

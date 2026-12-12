@@ -42,7 +42,7 @@ def lightning_like_logging(package_logger):
 
 def _setup(tmp_path, suppress=()):
     """Configure logging as a script does and return the log file path."""
-    from smartrodent.logging_setup import log_to_console_and_file
+    from smartrodent.core.logging_setup import log_to_console_and_file
 
     tmp_path.mkdir(parents=True, exist_ok=True)
     log_file = tmp_path / "training.log"
@@ -140,7 +140,7 @@ def test_lightning_messages_reach_console_and_file_and_obey_the_filter(
 )
 def test_a_message_is_suppressed_exactly_when_some_pattern_matches(messages, patterns):
     """The filter keeps a record iff no pattern is found in its message."""
-    from smartrodent.logging_setup import ConsoleNoiseFilter
+    from smartrodent.core.logging_setup import ConsoleNoiseFilter
 
     noise_filter = ConsoleNoiseFilter(patterns)
     for message in messages:
@@ -152,7 +152,7 @@ def test_a_message_is_suppressed_exactly_when_some_pattern_matches(messages, pat
 
 def test_filter_matches_regular_expressions_against_the_formatted_message():
     """Arguments are merged into the message before a pattern is searched."""
-    from smartrodent.logging_setup import ConsoleNoiseFilter
+    from smartrodent.core.logging_setup import ConsoleNoiseFilter
 
     record = logging.LogRecord(
         "x", logging.INFO, __file__, 1, "value %d done", (17,), None
@@ -179,11 +179,11 @@ def test_invalid_regular_expression_fails_at_configuration_load(
     tmp_path, schema, document
 ):
     """A bad pattern must not survive until the middle of a training run."""
-    from smartrodent.stage_configurations import (
+    from smartrodent.training.lightning.configuration import (
         ClassifierConfiguration,
         SupConConfiguration,
     )
-    from smartrodent.two_stage_training import TwoStageConfiguration
+    from smartrodent.training.pipelines.configuration import TwoStageConfiguration
 
     load = {
         "two_stage": TwoStageConfiguration.from_mapping,
@@ -197,11 +197,11 @@ def test_invalid_regular_expression_fails_at_configuration_load(
 @pytest.mark.parametrize("schema", ["two_stage", "supcon", "classifier"])
 def test_logging_section_is_accepted_and_defaults_to_no_patterns(tmp_path, schema):
     """The section is optional everywhere and keeps the patterns in order."""
-    from smartrodent.stage_configurations import (
+    from smartrodent.training.lightning.configuration import (
         ClassifierConfiguration,
         SupConConfiguration,
     )
-    from smartrodent.two_stage_training import TwoStageConfiguration
+    from smartrodent.training.pipelines.configuration import TwoStageConfiguration
 
     load, make = {
         "two_stage": (TwoStageConfiguration.from_mapping, pipeline_document),
@@ -216,7 +216,7 @@ def test_logging_section_is_accepted_and_defaults_to_no_patterns(tmp_path, schem
 
 def test_training_run_logging_writes_training_log_into_a_new_output_directory(tmp_path):
     """The scripts' entry point creates the directory and applies the configured patterns."""
-    from smartrodent.logging_setup import LoggingConfiguration, log_training_run
+    from smartrodent.core.logging_setup import LoggingConfiguration, log_training_run
 
     directory = tmp_path / "missing" / "run"
     log_training_run(directory, LoggingConfiguration(suppress=("alpha",)))
