@@ -20,6 +20,5 @@ provenance:
   checkpoint_sha256: null
   epoch: null
   run_id: null
-  model_id: null
   git_commit: null
   dataset_revision: null
