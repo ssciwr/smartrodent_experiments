@@ -142,15 +142,16 @@ class StageExperiment(ABC):
 
         Every candidate is included, so a searched encoder choice is covered too.
         """
-        checkpoints = {
-            Path(configuration.encoder.checkpoint).resolve()
+        digests = {
+            _digest(Path(configuration.encoder.checkpoint))
             for configuration in configurations
             if isinstance(configuration.encoder, CheckpointEncoder)
         }
-        if not checkpoints:
+        if not digests:
             return {}
-        # Sorted by content, not path: moving an unchanged file keeps the identity.
-        return {"encoder checkpoints": sorted(map(_digest, checkpoints))}
+        # Identified by content, not path: moving an unchanged file, or listing it
+        # twice, keeps the identity.
+        return {"encoder checkpoints": sorted(digests)}
 
     def run(self) -> Path:
         """Train once and return the final epoch's checkpoint path."""
