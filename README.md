@@ -46,7 +46,7 @@ source .venv/bin/activate
 
 The documented environment includes MLflow and Optuna even when tracking is
 disabled and no study is configured: some package imports depend on them, and
-the SupCon and classifier training scripts import the study modules. A
+the SupCon and classifier training commands import the study modules. A
 base-only `uv sync` does not select the `experiments` extra.
 
 | Extra | Purpose |
@@ -83,8 +83,7 @@ install one only when its separate workflow needs it.
 
 ```text
 configs/                 YAML parameters, training examples, model-card template
-scripts/                 Executable workflow entry points
-src/smartrodent/          Reusable Python library
+src/smartrodent/          Reusable Python library, including the `smartrodent` CLI (cli.py)
 notebooks/               Exploration and representation evaluation
 tests/                   Unit, property-based, and opt-in integration tests
 datasets/                Original images and intermediate/final datasets
@@ -93,53 +92,73 @@ pyproject.toml, uv.lock   Package metadata, extras, and dependency lockfile
 ```
 
 Dataset directories and existing experiment outputs are not scratch space.
-Choose output paths deliberately; direct scripts perform real writes, and
+Choose output paths deliberately; direct commands perform real writes, and
 rerunning training in an existing directory can replace its active artifacts.
 
 ### Library map
 
-Import reusable APIs from `smartrodent` modules, not executable scripts.
+Import reusable APIs from `smartrodent` modules; `cli.py` is the only entry point (U6).
 
 | Module(s) under `src/smartrodent/` | Responsibility and main APIs |
 | --- | --- |
-| [`inaturalist.py`](src/smartrodent/inaturalist.py) | `InaturalistDataset`: observation selection, licensed image acquisition, metadata, caching, and retries. |
-| [`lila.py`](src/smartrodent/lila.py) | `LilaDataset`: license-aware camera-trap selection using LILA metadata and taxonomy. |
-| [`vlm_filter.py`](src/smartrodent/vlm_filter.py) | `VLMFilter`, `OllamaBackend`, `VllmBackend`: annotate per-species image records with a VLM's schema-constrained answers without modifying originals. |
-| [`dataset_splitting.py`](src/smartrodent/dataset_splitting.py) | `DatasetSplitter` and `TrainingDatasetSampler`: split metadata and sample training rows. |
-| [`yolo_dataset_creation.py`](src/smartrodent/yolo_dataset_creation.py) | `YoloDatasetCreator` (split records + `SpeciesNetDetector` + `DetectorLayout`/`ClassifierLayout`); `DatasetCreationPlan` creates a list of datasets with one shared detector and layout. |
-| [`datasets.py`](src/smartrodent/datasets.py) | `ImageDataset`, `MultiViewImageDataset`, `collate_views`: class mappings, image indexing, and two-view batching. |
-| [`config_loading.py`](src/smartrodent/config_loading.py) | YAML loading with the study tags (`load_yaml`, `parse_yaml`) and plain section lookup (`load_section`). |
-| [`components.py`](src/smartrodent/components.py) | `ComponentSpec`: a class or function chosen by name (or `module:attr`) plus its parameters, e.g. Optuna samplers or dataset creators. |
-| [`training_validation.py`](src/smartrodent/training_validation.py) | Shared configuration schemas, parsing, and serialization. |
-| [`yolo_training.py`](src/smartrodent/yolo_training.py) | `UltralyticsTrainer` (`task: detect \| classify`): one wrapper around Ultralytics train/tune/export, with `UltralyticsSettings`, per-task strategies (`DetectTask`, `ClassifyTask`) and a `PerClassMetricsRecorder` that writes `per_class_metrics.csv`. |
-| [`encoders.py`](src/smartrodent/encoders.py), [`yolo_encoder.py`](src/smartrodent/yolo_encoder.py) | The plain-PyTorch `Encoder` interface (`build_encoder`), `FreezePolicy`, random `Reinitialization`, `preflight_encoders`; `YoloEncoder` exposes a YOLO classification backbone's pooled features without hooks and can export a native model. |
-| [`transforms.py`](src/smartrodent/transforms.py), [`metrics.py`](src/smartrodent/metrics.py), [`training_optimization.py`](src/smartrodent/training_optimization.py), [`output_paths.py`](src/smartrodent/output_paths.py) | Fixed preprocessing plus configured augmentations, sklearn metrics and their registry identity, optimizer and scheduler phases, and `RunArtifacts`/`validate_output_paths` (the output and input path protections). |
-| [`supcon_task.py`](src/smartrodent/supcon_task.py), [`classifier_task.py`](src/smartrodent/classifier_task.py) | Lightning modules `SupConTask` (with `SupConData`) and `ClassifierTask`. |
-| [`stage_runner.py`](src/smartrodent/stage_runner.py), [`stage_experiment.py`](src/smartrodent/stage_experiment.py) | `StageRunner` (Lightning trainer, checkpointing, early stopping, loggers, native export) and the shared experiment flow. |
-| [`stage_configurations.py`](src/smartrodent/stage_configurations.py), [`stages.py`](src/smartrodent/stages.py) | `SupConConfiguration`, `ClassifierConfiguration` and the `SUPCON`/`CLASSIFIER` `Stage` values. |
-| [`supcon_training.py`](src/smartrodent/supcon_training.py), [`classifier_training.py`](src/smartrodent/classifier_training.py) | `SupConExperiment`, `ClassifierExperiment`. |
-| [`search_space.py`](src/smartrodent/search_space.py) | `SearchSpace`: named Optuna distributions declared by `!suggest-float`, `!suggest-int`, and `!suggest-categorical` tags, including `!coupled` values that follow a categorical choice; `reject_search_tags()` for single-run documents. |
-| [`hyperparameter_search.py`](src/smartrodent/hyperparameter_search.py) | `HyperparameterStudy`, `StudyConfiguration`, `StudyObjective`, `StudyResult`: trainer-independent Optuna studies that run, rank, and report trials of one search space. |
-| [`training_studies.py`](src/smartrodent/training_studies.py) | `StageStudy(stage, document)`, `is_study_configuration()`: bind `HyperparameterStudy` to one stage, with one `trial_NNNN` directory per trial. |
-| [`two_stage_training.py`](src/smartrodent/two_stage_training.py) | `TwoStageConfiguration`, `TwoStagePlan`, `TwoStageExperiment`: a SupCon run or study, encoder selection, then a classifier run or study. |
-| [`experiment_support.py`](src/smartrodent/experiment_support.py), [`experiment_results.py`](src/smartrodent/experiment_results.py) | MLflow settings and model publication, and structured results (`ExperimentResult`, `Objective`). |
-| [`onnx_export.py`](src/smartrodent/onnx_export.py) | `OnnxExporter`: one Torch ONNX path for CE classifiers (probabilities) and SupCon encoders (features). |
-| [`onnx_bundle.py`](src/smartrodent/onnx_bundle.py) | `OnnxBundleExporter`, `OnnxBundleError`, `order_classes`: write the registered MLflow classifier as a `sentinel-rat-ml-pipeline` bundle (schema 1) with a per-class taxonomy. Also the graph and preprocessing description both bundle exporters use. |
-| [`ultralytics_bundle.py`](src/smartrodent/ultralytics_bundle.py) | `UltralyticsBundleExporter`: export an Ultralytics classifier or detector `best.pt` as a bundle, with a generated model card. |
-| [`classifier_champions.py`](src/smartrodent/classifier_champions.py) | `ClassifierChampionRegistry`: provenance-aware historical comparison and promotion. |
-| [`model_card.py`](src/smartrodent/model_card.py) | Template loading, training-card population, YAML/Markdown rendering and writing. |
-| [`eval.py`](src/smartrodent/eval.py) | `EvaluationImages`, `FeatureExtractor(encoder, projector)`, `EvaluationFeatures`, `TsneComparison`: fixed-subset representation evaluation; the encoder is called directly. |
-| [`base.py`](src/smartrodent/base.py) | Shared protocols `Configurable`, `Filterable`, `DatasetLoader`; an implementation missing a method fails when it is created. |
-| [`http_session.py`](src/smartrodent/http_session.py) | `retrying_session`: a `requests` session that retries 429/5xx responses and dropped connections, used by both downloaders. |
-| [`logging_setup.py`](src/smartrodent/logging_setup.py) | Console and log-file output of the entry points: `log_to_console_and_file` (download scripts), `log_training_run` (the three modern training scripts; writes `training.log` into the run's output directory), and `LoggingConfiguration`/`ConsoleNoiseFilter` for the `logging.suppress` regexes that hide console messages but keep them in the file. Library classes add no handlers. |
-| [`__init__.py`](src/smartrodent/__init__.py) | Convenience exports for filters and Ultralytics trainers. Experiment APIs are imported from their modules. |
+| [`acquisition/sources.py`](src/smartrodent/acquisition/sources.py) | `RecordSource` (U4): retrieves one name's eligible records, not its images; bare source names in an acquisition configuration resolve here. `InaturalistSource` (observation selection, metadata, caching, retries) and `LilaSource` (license-aware camera-trap selection using LILA metadata and taxonomy). |
+| [`acquisition/downloader.py`](src/smartrodent/acquisition/downloader.py) | `ImageDownloader` (U4, A1): the one place that downloads an image — reuses an existing file, skips a permanently missing one (B5) instead of failing, and writes atomically (B7). Shared by every source. |
+| [`acquisition/acquisition.py`](src/smartrodent/acquisition/acquisition.py) | `ImageAcquisition` (U4): owns one source's output tree — retrieves every configured name's records before downloading any image, then downloads with `ImageDownloader`, dropping rows whose image is gone. |
+| [`acquisition/configuration.py`](src/smartrodent/acquisition/configuration.py) | `AcquisitionPlan` (U4, D11): the `source: {name, parameters}` block plus `output_path`/`names`/download retry settings; `build()` constructs the source (with `output_path` supplied automatically) and the downloader into an `ImageAcquisition`. |
+| [`vlm_filter.py`](src/smartrodent/curation/vlm_filter.py) | `VLMFilter`: annotate per-species image records with a VLM's schema-constrained answers without modifying originals. |
+| [`vlm_backends.py`](src/smartrodent/curation/vlm_backends.py) | `VLMBackend`, `OllamaBackend`, `VllmBackend` (U3): bare backend names in a filter configuration resolve here, not in `vlm_filter.py`. |
+| [`curation/filtering.py`](src/smartrodent/curation/filtering.py) | `filter_records` (U6): the `filter` command's orchestration — discover, anchor, run the configured `VLMFilter`, relativize and write, including bypassed species. |
+| [`dataset_splitting.py`](src/smartrodent/curation/dataset_splitting.py) | `DatasetSplitter` and `TrainingDatasetSampler`: split metadata and sample training rows. |
+| [`curation/splitting.py`](src/smartrodent/curation/splitting.py) | `split_records` (U6): the `split` command's orchestration — discover per-species CSVs by glob, run the configured `DatasetSplitter`, relativize and write. |
+| [`curation/sampling.py`](src/smartrodent/curation/sampling.py) | `sample_records` (U6): the `sample` command's orchestration — run the configured `TrainingDatasetSampler`, relativize and write, and snapshot the config plus the oversampling rule's source file. |
+| [`curation/oversampling.py`](src/smartrodent/curation/oversampling.py) | `compute_oversampling` (U6): the default oversampling rule, named by configs as `smartrodent.curation.oversampling:compute_oversampling`; moved here from the deleted `sample_training_dataset.py` script so it has a stable module path once there is no more `__main__`. |
+| [`curation/configuration.py`](src/smartrodent/curation/configuration.py) | `DownsamplingConfiguration`, `MaterializationConfiguration`, `ReconciliationConfiguration`: typed, behaviour-frozen settings built from a command's loaded YAML mapping (a missing required key still raises `KeyError`). |
+| [`curation/materialization.py`](src/smartrodent/curation/materialization.py) | `materialize`: partition a kept/rejected species tree and symlink its images, built on `core.records`. |
+| [`curation/reconciliation.py`](src/smartrodent/curation/reconciliation.py) | `reconcile`: record human corrections to a materialized kept/rejected tree, built on `core.records`. |
+| [`curation/downsampling.py`](src/smartrodent/curation/downsampling.py) | `downsample`: cap each species' record count by random sampling, built on `core.records`. |
+| [`yolo_dataset_creation.py`](src/smartrodent/cropping/yolo_dataset_creation.py) | `YoloDatasetCreator` (split records + a `Detector` + `DetectorLayout`/`ClassifierLayout`). |
+| [`cropping/detectors.py`](src/smartrodent/cropping/detectors.py) | `Detector`, `SpeciesNetDetector` (U3): bare detector names in a dataset-creation configuration resolve here, not in `yolo_dataset_creation.py`. |
+| [`cropping/configuration.py`](src/smartrodent/cropping/configuration.py) | `DatasetCreationPlan` (U3): creates a list of datasets with one shared detector and layout. |
+| [`datasets.py`](src/smartrodent/training/lightning/datasets.py) | `ImageDataset`, `MultiViewImageDataset`, `collate_views`: class mappings, image indexing, and two-view batching. |
+| [`config_loading.py`](src/smartrodent/core/config/loading.py) | YAML loading with the study tags (`load_yaml`, `parse_yaml`) and plain section lookup (`load_section`). |
+| [`components.py`](src/smartrodent/core/config/components.py) | `ComponentSpec`: a class or function chosen by name (or `module:attr`) plus its parameters, e.g. Optuna samplers or dataset creators. |
+| [`settings.py`](src/smartrodent/core/config/settings.py) | Shared configuration schemas, parsing, and serialization. |
+| [`ultralytics/configuration.py`](src/smartrodent/training/ultralytics/configuration.py) | `UltralyticsSettings`, `MlflowTrackingConfiguration`: validated train/tune/export arguments, checked against Ultralytics' own config validation. |
+| [`yolo_training.py`](src/smartrodent/training/ultralytics/yolo_training.py) | `UltralyticsTrainer` (`task: detect \| classify`): one wrapper around Ultralytics train/tune/export, per-task strategies (`DetectTask`, `ClassifyTask`) and a `PerClassMetricsRecorder` that writes `per_class_metrics.csv`. |
+| [`encoders.py`](src/smartrodent/training/lightning/encoders.py), [`yolo_encoder.py`](src/smartrodent/training/lightning/yolo_encoder.py) | The plain-PyTorch `Encoder` interface (`build_encoder`), `FreezePolicy`, random `Reinitialization`, `preflight_encoders`; `YoloEncoder` exposes a YOLO classification backbone's pooled features without hooks and can export a native model. |
+| [`transforms.py`](src/smartrodent/core/transforms.py), [`metrics.py`](src/smartrodent/training/lightning/metrics.py), [`training_optimization.py`](src/smartrodent/training/lightning/training_optimization.py), [`output_paths.py`](src/smartrodent/core/output_paths.py), [`output_checks.py`](src/smartrodent/core/config/output_checks.py) | Fixed preprocessing plus configured augmentations, sklearn metrics and their registry identity, optimizer and scheduler phases, `RunArtifacts` (P7, S6: the single owner of every published artifact name — publication, cards and the bundle exporter read names from it), `validate_output_paths` (the output and input path protections), and `snapshot_config` (U4, A2: copies a YAML configuration into its output directory; called by the acquisition, `train-yolo` and `tune-yolo` commands). |
+| [`supcon_task.py`](src/smartrodent/training/lightning/supcon_task.py), [`classifier_task.py`](src/smartrodent/training/lightning/classifier_task.py) | Lightning modules `SupConTask` (with `SupConData`) and `ClassifierTask`. |
+| [`stage_runner.py`](src/smartrodent/training/lightning/stage_runner.py), [`stage_experiment.py`](src/smartrodent/training/lightning/stage_experiment.py) | `StageRunner` (Lightning trainer, checkpointing, early stopping, loggers, native export) and the shared experiment flow. |
+| [`configuration.py`](src/smartrodent/training/lightning/configuration.py) | `StageConfiguration` base (declares `objective` and `encoder`), `SupConConfiguration`, `ClassifierConfiguration`. The base of lightning (S4): imports neither the runner nor the tasks, which import it instead. |
+| [`supcon_training.py`](src/smartrodent/training/lightning/supcon_training.py), [`classifier_training.py`](src/smartrodent/training/lightning/classifier_training.py) | `SupConExperiment`, `ClassifierExperiment`; both satisfy `study.Trainable` through classmethods inherited from `StageExperiment`. |
+| [`pipelines/configuration.py`](src/smartrodent/training/pipelines/configuration.py) | `TwoStageConfiguration`, `SharedData`, `StageStudies`: the two-stage pipeline's settings. |
+| [`pipelines/pipelines.py`](src/smartrodent/training/pipelines/pipelines.py) | `run_stage`, `run_stage_from_yaml`, `run_two_stage` (functions, not classes, D16); `TwoStagePlan`, `TwoStageResult`: encoder selection, then a classifier run or study. |
+| [`mlops/configuration.py`](src/smartrodent/training/mlops/configuration.py) | `MlflowConfiguration`: tracking and registry settings, shared by every stage. |
+| [`mlops/tracking.py`](src/smartrodent/training/mlops/tracking.py) | `Tracking`: opens, populates and closes one stage's MLflow run; `git_commit()`, `best_effort_git_commit()`. |
+| [`mlops/registry.py`](src/smartrodent/training/mlops/registry.py) | `ModelRegistry`: registers a run's `best_model/` folder as a version (no model is pickled, D13) and compares/promotes the classifier champion. |
+| [`types.py`](src/smartrodent/training/types.py) | `TrainingResult`, `Objective`, `TrialConfigurationError`: cross-framework training outputs, shared by every training block. |
+| [`study/search_space.py`](src/smartrodent/training/study/search_space.py) | `SearchSpace`: named Optuna distributions declared by `!suggest-float`, `!suggest-int`, and `!suggest-categorical` tags, including `!coupled` values that follow a categorical choice; `reject_search_tags()` for single-run documents. |
+| [`study/configuration.py`](src/smartrodent/training/study/configuration.py) | `StudyConfiguration`: the `tuning:` section's settings. |
+| [`study/study.py`](src/smartrodent/training/study/study.py) | `Study`, `Trainable`, `StudyResult`: trainer-independent Optuna studies that run, rank, and report trials of one search space, driving any framework through the `Trainable` protocol alone (D16). |
+| [`onnx_export.py`](src/smartrodent/training/lightning/onnx_export.py) | `OnnxExporter`: one Torch ONNX path for CE classifiers (probabilities) and SupCon encoders (features). |
+| [`bundle/base.py`](src/smartrodent/bundle/base.py) | `BundleExporter` (U5, A3): fixes `export()` to free the directory, collect, build the manifest, then write; only collection and writing differ per exporter. `OnnxBundleError`, `order_classes`, `require_free_directory`, `describe_graph`, `describe_transforms` and the other manifest-building helpers both exporters share. |
+| [`bundle/configuration.py`](src/smartrodent/bundle/configuration.py) | `OnnxBundleConfiguration`, `UltralyticsBundleConfiguration`: typed settings for the two export commands, built from their loaded YAML mapping. |
+| [`onnx_bundle.py`](src/smartrodent/bundle/onnx_bundle.py) | `OnnxBundleExporter(BundleExporter)`: write the registered MLflow classifier as a `sentinel-rat-ml-pipeline` bundle (schema 1) with a per-class taxonomy. |
+| [`ultralytics_bundle.py`](src/smartrodent/bundle/ultralytics_bundle.py) | `UltralyticsBundleExporter(BundleExporter)`: export an Ultralytics classifier or detector `best.pt` as a bundle, with a generated model card. |
+| [`model_card.py`](src/smartrodent/core/model_card.py) | Template loading, training-card population, YAML/Markdown rendering and writing. |
+| [`eval.py`](src/smartrodent/evaluation/eval.py) | `EvaluationImages`, `FeatureExtractor(encoder, projector)`, `EvaluationFeatures`, `TsneComparison`: fixed-subset representation evaluation; the encoder is called directly. |
+| [`records.py`](src/smartrodent/core/records.py) | `discover`, `read`, `anchor`, `relativize`, `write`: reusable primitives for the species-record-tree convention (`<species>/records.csv`, `image_path` relative to the shared dataset root), composable with each caller's own discovery pattern and resolution strictness. Used by the five curation commands (materialize/reconcile/filter/split/downsample); `cropping/yolo_dataset_creation.py` still carries its own equivalent logic, unreplaced for now. |
+| [`http_session.py`](src/smartrodent/acquisition/http_session.py) | `retrying_session`: a `requests` session that retries 429/5xx responses and dropped connections, used by both downloaders. |
+| [`logging_setup.py`](src/smartrodent/core/logging_setup.py) | Console and log-file output of the entry points: `log_to_console_and_file` (the download command), `log_training_run` (the three modern training commands; writes `training.log` into the run's output directory), and `LoggingConfiguration`/`ConsoleNoiseFilter` for the `logging.suppress` regexes that hide console messages but keep them in the file. Library classes add no handlers. |
+| [`__init__.py`](src/smartrodent/__init__.py) | Empty package root; every module is imported directly so importing one stem never pulls in another stem's dependencies. |
+| [`cli.py`](src/smartrodent/cli.py) | The `smartrodent` console script (U6, D12): one `click` command per pipeline step (replaces the former `scripts/*.py`); each command imports its own stem only once it runs (S1), so `import smartrodent.cli` alone loads no stem's dependencies. |
 
-Some data-processing scripts also contain workflow-specific pandas/file
-operations. The modern training scripts delegate training to the library.
+Some data-processing commands also contain workflow-specific pandas/file
+operations. The modern training commands delegate training to the library.
 
 ## For developers: Project structure
 
-The diagrams below describe `src/smartrodent/` and the scripts that drive it.
+The diagrams below describe `src/smartrodent/` and the CLI commands that drive it.
 They are derived from the package's import statements and class definitions;
 update them when modules, public classes, or their relationships change.
 
@@ -147,207 +166,239 @@ update them when modules, public classes, or their relationships change.
 
 Arrows point from the importing module to the imported module.
 
-#### Scripts and their library entry points
+#### CLI commands and their library entry points
 
-Each script is a thin entry point that delegates to a few library modules.
-`train_supcon.py` and `train_classifier.py` additionally import `stages` and
-`stage_configurations`, which are left out of the graph. `reconcile_filtered_data.py`, `materialize_filtered_data.py`, and
-`downsample_dataset.py` only use pandas and file operations and import nothing
-from `smartrodent`.
+Each command is a thin entry point that delegates to a few library modules
+(U6: `cli.py` "defines the interface and nothing else"). `downsample`
+delegates its sampling and writing to `curation.downsampling`; `filter` and
+`split` delegate their own orchestration to `curation.{filtering,splitting}`,
+which read and write through `core.records`'s
+discover/read/anchor/relativize/write primitives, the same primitives
+`curation.materialization` and `curation.reconciliation` use (those two keep
+their own directory-iteration loop themselves — a species directory without
+a records.csv must raise, not be silently skipped). `sample` delegates to
+`curation.sampling`, which reads/writes with plain `pandas`/`os.path`
+instead, since its oversampling rule works on full split frames rather than
+a records tree.
 
 ```mermaid
 flowchart LR
-    subgraph scripts["scripts/"]
-        s_inat[download_inaturalist_data.py]
-        s_lila[download_lila_data.py]
-        s_filter[filter_data_vlm.py]
-        s_split[split_dataset.py]
-        s_sample[sample_training_dataset.py]
-        s_yolo[create_yolo_dataset.py]
-        s_yolotrain[train_yolo.py]
-        s_yolotune[tune_yolo.py]
-        s_supcon[train_supcon.py]
-        s_clf[train_classifier.py]
-        s_two[train_two_stage.py]
-        s_bundle[export_onnx_bundle.py]
-        s_ubundle[export_ultralytics_bundle.py]
+    subgraph cli["smartrodent/cli.py (U6)"]
+        s_inat[download]
+        s_filter[filter]
+        s_split[split]
+        s_sample[sample]
+        s_materialize[materialize]
+        s_reconcile[reconcile]
+        s_downsample[downsample]
+        s_yolo[create-dataset]
+        s_yolotrain[train-yolo]
+        s_yolotune[tune-yolo]
+        s_supcon[train-supcon]
+        s_clf[train-classifier]
+        s_two[train-two-stage]
+        s_bundle[export-onnx]
+        s_ubundle[export-ultralytics]
     end
 
     subgraph lib["src/smartrodent/"]
-        inaturalist
-        lila
+        acquisition_configuration["acquisition.configuration"]
+        sources["acquisition.sources"]
+        acquisition_acquisition["acquisition.acquisition"]
+        downloader["acquisition.downloader"]
+        filtering["curation.filtering"]
         vlm_filter
+        vlm_backends["curation.vlm_backends"]
+        splitting["curation.splitting"]
+        sampling["curation.sampling"]
+        oversampling["curation.oversampling"]
         dataset_splitting
+        records["records"]
+        materialization["curation.materialization"]
+        reconciliation["curation.reconciliation"]
+        downsampling["curation.downsampling"]
+        cropping_configuration["cropping.configuration"]
         yolo_dataset_creation
+        detectors["cropping.detectors"]
         yolo_training
         supcon_training
         classifier_training
-        training_studies
-        two_stage_training
+        pipelines["pipelines"]
+        study["study"]
         onnx_bundle
         ultralytics_bundle
+        base["bundle.base"]
         logging_setup
     end
 
-    s_inat --> inaturalist
+    s_inat --> acquisition_configuration
     s_inat --> logging_setup
-    s_lila --> lila
-    s_lila --> logging_setup
-    s_filter -->|via package root| vlm_filter
-    s_split --> dataset_splitting
-    s_sample --> dataset_splitting
-    s_yolo --> yolo_dataset_creation
-    s_yolotrain -->|via package root| yolo_training
-    s_yolotune -->|via package root| yolo_training
+    acquisition_configuration --> sources
+    acquisition_configuration --> acquisition_acquisition
+    acquisition_acquisition --> downloader
+    acquisition_acquisition --> sources
+    s_filter --> filtering
+    filtering --> vlm_filter
+    filtering --> records
+    vlm_filter --> vlm_backends
+    s_split --> splitting
+    splitting --> dataset_splitting
+    splitting --> records
+    s_sample --> sampling
+    sampling --> dataset_splitting
+    sampling --> oversampling
+    s_materialize --> materialization
+    s_reconcile --> reconciliation
+    s_downsample --> downsampling
+    materialization --> records
+    reconciliation --> records
+    downsampling --> records
+    s_yolo --> cropping_configuration
+    cropping_configuration --> yolo_dataset_creation
+    cropping_configuration --> detectors
+    s_yolotrain --> yolo_training
+    s_yolotune --> yolo_training
     s_supcon --> supcon_training
-    s_supcon --> training_studies
+    s_supcon --> pipelines
+    s_supcon --> study
     s_supcon --> logging_setup
     s_clf --> classifier_training
-    s_clf --> training_studies
+    s_clf --> pipelines
+    s_clf --> study
     s_clf --> logging_setup
-    s_two --> two_stage_training
+    s_two --> pipelines
     s_two --> logging_setup
     s_bundle --> onnx_bundle
     s_ubundle --> ultralytics_bundle
+    onnx_bundle --> base
+    ultralytics_bundle --> base
 ```
 
 #### Data acquisition and preparation modules
 
-The downloaders, the VLM filter and the splitters implement a protocol from
-`base`; all data modules read their settings through `config_loading.load_section`.
-Settings are validated with types from `training_validation`. `vlm_filter` and
-`yolo_dataset_creation` build their backend and detector through
-`components.ComponentSpec`; both downloaders retry through `http_session`.
+The VLM filter and the splitters are built with `from_yaml()` by convention
+(U6 deleted the `Configurable` protocol that used to declare this); the
+acquisition plan, the VLM filter and the dataset-creation plan all read their
+settings through `config_loading.load_section`. Settings are validated with
+types from `settings`. `acquisition.configuration`, `vlm_filter` and
+`cropping.configuration` build their source, backend and detector through
+`components.ComponentSpec`, resolving bare names in `acquisition.sources`,
+`vlm_backends` and `cropping.detectors` respectively (U3, U4), never in the
+module that builds the spec; `acquisition.downloader` and both sources retry
+through `http_session`.
 
 ```mermaid
-flowchart TB
+flowchart LR
     subgraph data["Data acquisition and preparation"]
-        inaturalist
-        lila
+        acquisition_configuration["acquisition.configuration"]
+        sources["acquisition.sources"]
+        acquisition_acquisition["acquisition.acquisition"]
+        downloader["acquisition.downloader"]
         vlm_filter
+        vlm_backends["curation.vlm_backends"]
         dataset_splitting
+        cropping_configuration["cropping.configuration"]
         yolo_dataset_creation
+        detectors["cropping.detectors"]
     end
 
     subgraph foundation["Foundation"]
-        base
         config_loading
         components
         http_session
-        training_validation
+        settings
     end
 
-    inaturalist --> base
-    inaturalist --> config_loading
-    inaturalist --> http_session
-    inaturalist --> training_validation
-    lila --> base
-    lila --> config_loading
-    lila --> http_session
-    lila --> training_validation
-    vlm_filter --> base
+    acquisition_configuration --> config_loading
+    acquisition_configuration --> components
+    acquisition_configuration --> settings
+    acquisition_configuration --> sources
+    acquisition_configuration --> acquisition_acquisition
+    acquisition_acquisition --> downloader
+    acquisition_acquisition --> sources
+    downloader --> http_session
+    sources --> http_session
+    sources --> settings
     vlm_filter --> components
     vlm_filter --> config_loading
-    vlm_filter --> training_validation
-    dataset_splitting --> base
+    vlm_filter --> settings
+    vlm_filter --> vlm_backends
+    vlm_backends --> settings
     dataset_splitting --> config_loading
-    dataset_splitting --> training_validation
-    yolo_dataset_creation --> config_loading
-    yolo_dataset_creation --> components
-    yolo_dataset_creation --> training_validation
-    components --> training_validation
+    dataset_splitting --> settings
+    cropping_configuration --> config_loading
+    cropping_configuration --> components
+    cropping_configuration --> settings
+    cropping_configuration --> yolo_dataset_creation
+    cropping_configuration --> detectors
+    yolo_dataset_creation --> settings
+    detectors --> settings
+    components --> settings
 ```
 
 #### Training modules
 
-Almost every training module imports `training_validation` (settings types
+Almost every training module imports `settings` (settings types
 and parsing), and the orchestration and stage modules also import
-`config_loading` and `components`. To keep the graph readable, those foundation edges are left
-out here. `hyperparameter_search` additionally imports `components`, and
-`stage_configurations` and `two_stage_training` import `logging_setup` for
-their `logging` section. `onnx_bundle` (which only imports `transforms`) and
-`ultralytics_bundle` (which only imports `onnx_bundle` and `model_card`) are
-not part of this graph.
+`config_loading` and `components`. To keep the diagrams readable, those foundation edges are
+left out. `configuration` and `pipelines` also import `logging_setup` for
+their `logging` section, and `study` (for `reject_search_tags`). `onnx_bundle` (which only
+imports `bundle.base` and `transforms`), `ultralytics_bundle` (which only imports
+`bundle.base` and `model_card`), `yolo_training` and `eval` stand apart and are in neither
+diagram.
+
+The first diagram shows how the training packages depend on each other:
 
 ```mermaid
 flowchart TB
-    subgraph orchestration["Studies and two-stage orchestration"]
-        two_stage_training
-        training_studies
-        hyperparameter_search
-        search_space
-    end
+    pipelines["pipelines"]
+    lightning["lightning (next diagram)"]
+    study["study: search_space,<br/>configuration, study"]
+    mlops["mlops: configuration,<br/>tracking, registry"]
+    types["types: TrainingResult,<br/>Objective"]
+    core["core: model_card,<br/>output_paths"]
 
-    subgraph stages["Stages"]
-        stages_py["stages"]
-        stage_configurations
-        stage_experiment
-        supcon_training
-        classifier_training
-    end
-
-    subgraph tasks["Lightning tasks and runner"]
-        supcon_task
-        classifier_task
-        stage_runner
-        encoders
-        yolo_encoder
-        onnx_export
-    end
-
-    subgraph support["Shared experiment infrastructure"]
-        datasets
-        experiment_support
-        experiment_results
-        classifier_champions
-        model_card
-        output_paths
-    end
-
-    subgraph standalone["Standalone"]
-        yolo_training["yolo_training (Ultralytics trainer)"]
-        eval["eval (representation evaluation)"]
-    end
-
-    two_stage_training --> training_studies
-    two_stage_training --> stages_py
-    two_stage_training --> stage_configurations
-    two_stage_training --> encoders
-    two_stage_training --> output_paths
-    two_stage_training --> model_card
-    training_studies --> hyperparameter_search
-    training_studies --> search_space
-    training_studies --> stages_py
-    hyperparameter_search --> search_space
-    hyperparameter_search --> experiment_results
-    stages_py --> supcon_training
-    stages_py --> classifier_training
-    stages_py --> stage_configurations
-    supcon_training --> stage_experiment
-    classifier_training --> stage_experiment
-    classifier_training --> classifier_champions
-    stage_configurations --> output_paths
-    stage_configurations --> stage_runner
-    stage_experiment --> stage_runner
-    stage_experiment --> onnx_export
-    stage_experiment --> experiment_support
-    stage_experiment --> model_card
-    supcon_training --> supcon_task
-    classifier_training --> classifier_task
-    supcon_task --> encoders
-    classifier_task --> encoders
-    encoders --> yolo_encoder
-    stage_runner --> experiment_results
-    stage_runner --> output_paths
-    onnx_export --> supcon_task
-    onnx_export --> classifier_task
-    classifier_champions --> experiment_support
-    classifier_champions --> experiment_results
-    supcon_task --> datasets
-    classifier_training --> datasets
+    pipelines --> lightning
+    pipelines --> study
+    pipelines --> mlops
+    pipelines --> core
+    lightning --> study
+    lightning --> mlops
+    lightning --> types
+    lightning --> core
+    study --> mlops
+    study --> types
+    mlops --> types
 ```
 
-`training_validation`, `config_loading`, `datasets`, and `model_card` import
+The second shows the modules inside `training.lightning`. `configuration`
+(ex `stage_configurations`) is the base of lightning (S4): it imports `encoders` but
+neither `stage_runner` nor the tasks, which instead import it — the arrows between them
+point the other way from the pre-P4 layout.
+
+```mermaid
+flowchart TB
+    supcon_training --> stage_experiment
+    classifier_training --> stage_experiment
+    supcon_training --> supcon_task
+    classifier_training --> classifier_task
+    classifier_training --> datasets
+    stage_experiment --> configuration
+    stage_experiment --> stage_runner
+    stage_experiment --> onnx_export
+    onnx_export --> supcon_task
+    onnx_export --> classifier_task
+    stage_runner --> configuration
+    supcon_task --> configuration
+    classifier_task --> configuration
+    supcon_task --> encoders
+    classifier_task --> encoders
+    supcon_task --> datasets
+    configuration --> encoders
+    encoders --> yolo_encoder
+```
+
+`settings`, `config_loading`, `datasets`, and `model_card` import
 nothing else from the package, so they are the safest places to start reading.
 
 ### Class diagrams
@@ -356,33 +407,56 @@ Notation: `<|--` inheritance or protocol implementation, `*--` the owner
 creates and keeps the part as an attribute, `o--` the owner keeps a part
 built elsewhere, and `..>` creates temporarily, uses, or returns. `<<dataclass>>` marks frozen
 dataclasses. Only the main public methods are listed. The
-`TypedDict` settings schemas in `training_validation` are omitted.
+`TypedDict` settings schemas in `settings` are omitted.
 
 #### Data acquisition and preparation
 
-The `Configurable` protocol family in `base` defines the contracts. Scripts
-build every data component with `from_config()`.
+The VLM filter and the splitters are built directly with `from_yaml()` (U6
+deleted the `Configurable` protocol that used to declare that contract; they
+still each define the classmethod by convention). The acquisition plan and
+the dataset-creation plan are parsed with `from_yaml()` and then built
+(`build()`, `creators()`).
+
+**Acquisition**
 
 ```mermaid
 classDiagram
     direction TB
 
-    class Configurable {
-        <<Protocol>>
-        +from_config(config_path)$
+    class AcquisitionPlan {
+        <<dataclass>>
+        +from_yaml(path)$
+        +build()
     }
-    class DatasetLoader {
-        <<Protocol>>
+    class ImageAcquisition {
         +retrieve_records()
         +download_images()
         +download()
     }
-    class Filterable {
+    class RecordSource {
         <<Protocol>>
-        +filter_data(records_by_species)
+        +retrieve(name)
     }
-    class InaturalistDataset
-    class LilaDataset
+    class InaturalistSource
+    class LilaSource
+    class ImageDownloader {
+        +download(url, path)
+        +close()
+    }
+
+    AcquisitionPlan ..> ImageAcquisition : builds
+    ImageAcquisition o-- RecordSource
+    ImageAcquisition o-- ImageDownloader
+    RecordSource <|-- InaturalistSource
+    RecordSource <|-- LilaSource
+```
+
+**Curation**
+
+```mermaid
+classDiagram
+    direction TB
+
     class VLMFilter {
         +filter_data(records_by_species)
         +output_columns
@@ -400,6 +474,18 @@ classDiagram
     class TrainingDatasetSampler {
         +sample(frame)
     }
+
+    VLMFilter o-- VLMBackend
+    VLMBackend <|-- OllamaBackend
+    VLMBackend <|-- VllmBackend
+```
+
+**Cropping**
+
+```mermaid
+classDiagram
+    direction TB
+
     class DatasetCreationPlan {
         +creators()
         +create()
@@ -421,19 +507,6 @@ classDiagram
     class DetectorLayout
     class ClassifierLayout
 
-    Configurable <|-- DatasetLoader
-    Configurable <|-- Filterable
-    Configurable <|-- DatasetSplitter
-    Configurable <|-- TrainingDatasetSampler
-
-    DatasetLoader <|-- InaturalistDataset
-    DatasetLoader <|-- LilaDataset
-
-    Filterable <|-- VLMFilter
-    VLMFilter o-- VLMBackend
-    VLMBackend <|-- OllamaBackend
-    VLMBackend <|-- VllmBackend
-
     DatasetCreationPlan ..> YoloDatasetCreator : builds
     YoloDatasetCreator o-- Detector
     YoloDatasetCreator o-- DatasetLayout
@@ -444,10 +517,12 @@ classDiagram
 
 #### Single-stage experiments: SupCon and CE classifier
 
-Each experiment is built from a frozen configuration dataclass and returns an
-`ExperimentResult`. Both stages train a Lightning module (`SupConTask`,
+Each experiment is built from a frozen configuration dataclass and returns a
+`TrainingResult`. Both stages train a Lightning module (`SupConTask`,
 `ClassifierTask`) around a plain PyTorch encoder through one `StageRunner`;
 `StageExperiment` owns tracking, export, model cards and publication.
+
+**Configuration and run**
 
 ```mermaid
 classDiagram
@@ -468,52 +543,36 @@ classDiagram
         +head
         +metric_definition
     }
+    class MlflowConfiguration {
+        <<dataclass>>
+    }
     class StageExperiment {
         <<abstract>>
         +run()
         +run_with_result(epoch_callback)
         +promote(configuration, result)$
+        +protected()$
+        +configure(document, directory)$
+        +train(configuration, epoch_callback)$
     }
     class SupConExperiment
     class ClassifierExperiment
-    class SupConTask {
-        <<LightningModule>>
-    }
-    class ClassifierTask {
-        <<LightningModule>>
-        +native_model()
-    }
     class StageRunner {
         +fit(task, train_loader, ...)
-    }
-    class Encoder {
-        <<Protocol>>
-        +feature_dim
-        +forward(images)
-        +reinitialize_post_pooling()?
-        +to_native(head, labels)?
-    }
-    class YoloEncoder
-    class FreezePolicy
-    class Reinitialization
-    class ImageDataset
-    class SupConData
-    class ImageTransforms
-    class MlflowConfiguration {
-        <<dataclass>>
-        +start_run()
-    }
-    class ModelPublication {
-        +publish(...)
-    }
-    class ClassifierChampionRegistry {
-        +promote(result)
     }
     class OnnxExporter {
         +classifier(checkpoint)
         +encoder(checkpoint)
     }
-    class ExperimentResult {
+    class Tracking {
+        +start_run()
+        +log_best_artifacts()
+    }
+    class ModelRegistry {
+        +register(run_id, ...)
+        +promote(result)
+    }
+    class TrainingResult {
         <<dataclass>>
         +best_checkpoint
         +best_value
@@ -527,15 +586,50 @@ classDiagram
     StageExperiment <|-- ClassifierExperiment
     StageExperiment *-- StageRunner
     StageExperiment *-- OnnxExporter
-    StageExperiment ..> ModelPublication
-    StageExperiment ..> ExperimentResult
+    StageExperiment ..> Tracking
+    StageExperiment ..> ModelRegistry
+    StageExperiment ..> TrainingResult
     SupConExperiment o-- SupConConfiguration
+    ClassifierExperiment o-- ClassifierConfiguration
+```
+
+**Tasks, data and encoder**
+
+```mermaid
+classDiagram
+    direction LR
+
+    class SupConExperiment
+    class ClassifierExperiment
+    class SupConTask {
+        <<LightningModule>>
+    }
+    class ClassifierTask {
+        <<LightningModule>>
+        +native_model()
+    }
+    class SupConData
+    class ImageDataset
+    class ImageTransforms
+    class Encoder {
+        <<Protocol>>
+        +feature_dim
+        +forward(images)
+        +reinitialize_post_pooling() optional
+        +to_native(head, labels) optional
+    }
+    class YoloEncoder
+    class FreezePolicy
+    class Reinitialization
+    class OnnxExporter {
+        +classifier(checkpoint)
+        +encoder(checkpoint)
+    }
+
     SupConExperiment *-- SupConTask
     SupConExperiment *-- SupConData
-    ClassifierExperiment o-- ClassifierConfiguration
     ClassifierExperiment *-- ClassifierTask
     ClassifierExperiment *-- ImageDataset
-    ClassifierExperiment ..> ClassifierChampionRegistry
     SupConData *-- ImageTransforms
     SupConTask *-- Encoder
     ClassifierTask *-- Encoder
@@ -551,49 +645,33 @@ classDiagram
 
 Optuna studies sample a `SearchSpace` built from `!suggest-float`,
 `!suggest-int`, and `!suggest-categorical` tags; `!coupled` values follow a
-categorical choice. `StageStudy` adapts the generic `HyperparameterStudy` to
-one `Stage` (`SUPCON` or `CLASSIFIER`). `TwoStagePlan` validates every stage candidate of a
-`TwoStageConfiguration`, and `TwoStageExperiment` chains a SupCon stage (one run
-or a study) into a classifier stage (one run or a study) through the selected
-encoder checkpoint.
+categorical choice. One `Study` (`smartrodent.training.study`) drives any
+stage through the `Trainable` protocol (`protected()`, `configure(document,
+directory)`, `train(configuration, epoch_callback)`); `SupConExperiment` and
+`ClassifierExperiment` satisfy it through classmethods inherited from
+`StageExperiment`, so `Study` imports neither (D16). `TwoStagePlan` validates
+every stage candidate of a `TwoStageConfiguration`, and `run_two_stage`
+(`smartrodent.training.pipelines`, a function, not a class, D16) chains a
+SupCon stage (one run or a study) into a classifier stage (one run or a
+study) through the selected encoder checkpoint.
+
+**The study**
 
 ```mermaid
 classDiagram
     direction TB
 
-    class TwoStageConfiguration {
-        <<dataclass>>
-        +from_yaml(path)$
-        +study(stage)
-    }
-    class StageStudies {
-        <<dataclass>>
-    }
-    class TwoStagePlan {
-        +classifier_run(checkpoint)
-        +classifier_study(checkpoint, key)
-    }
-    class TwoStageExperiment {
-        +run() TwoStageResult
-    }
-    class TwoStageResult {
-        <<dataclass>>
-    }
-
-    class StageStudy {
-        +from_yaml(stage, path)$
+    class Study {
+        +from_document(trainable, document)$
+        +from_yaml(trainable, path)$
         +preflight()
         +run() StudyResult
     }
-    class Stage {
-        <<dataclass>>
-        +configuration
-        +experiment
-    }
-
-    class HyperparameterStudy {
-        +preflight()
-        +run() StudyResult
+    class Trainable {
+        <<Protocol>>
+        +protected()
+        +configure(document, directory)
+        +train(configuration, epoch_callback)
     }
     class SearchSpace {
         +from_document(...)$
@@ -610,47 +688,81 @@ classDiagram
         <<dataclass>>
         +build(namespace, base)
     }
-    class StudyObjective {
+    class Objective {
         <<dataclass>>
-        +direction
-        +validate(result)
+        +check(result, split)
+        +select_best(results)
     }
     class StudyResult {
         <<dataclass>>
     }
-
+    class StageExperiment {
+        +protected()$
+        +configure(document, directory)$
+        +train(configuration, epoch_callback)$
+    }
     class SupConExperiment
     class ClassifierExperiment
+    class TrainingResult
+
+    Study *-- StudyConfiguration
+    Study *-- SearchSpace
+    Study *-- Objective
+    Study o-- Trainable
+    Study ..> StudyResult
+    StageExperiment <|-- SupConExperiment
+    StageExperiment <|-- ClassifierExperiment
+    Trainable <|.. StageExperiment : classmethods
+    StudyConfiguration *-- ComponentSpec
+    StudyResult o-- TrainingResult
+```
+
+**The two-stage pipeline**
+
+```mermaid
+classDiagram
+    direction LR
+
+    class TwoStageConfiguration {
+        <<dataclass>>
+        +from_yaml(path)$
+        +study(stage)
+    }
+    class StageStudies {
+        <<dataclass>>
+    }
+    class TwoStagePlan {
+        +classifier_run(checkpoint)
+        +classifier_study(checkpoint, key)
+    }
+    class run_two_stage {
+        <<function>>
+    }
+    class TwoStageResult {
+        <<dataclass>>
+    }
     class SupConConfiguration
     class ClassifierConfiguration
-    class ExperimentResult
+    class Study {
+        +from_document(trainable, document)$
+        +from_yaml(trainable, path)$
+        +preflight()
+        +run() StudyResult
+    }
+    class SupConExperiment
+    class ClassifierExperiment
+    class TrainingResult
 
     TwoStageConfiguration *-- StageStudies
     TwoStagePlan o-- TwoStageConfiguration
     TwoStagePlan *-- SupConConfiguration
     TwoStagePlan *-- ClassifierConfiguration
-    TwoStagePlan *-- StageStudy
-    TwoStageExperiment *-- TwoStagePlan
-    TwoStageExperiment ..> SupConExperiment
-    TwoStageExperiment ..> ClassifierExperiment
-    TwoStageExperiment ..> TwoStageResult
-
-    StageStudy o-- Stage
-    StageStudy *-- StudyConfiguration
-    StageStudy *-- SearchSpace
-    StageStudy *-- StudyObjective
-    StageStudy ..> HyperparameterStudy : creates per run
-    Stage o-- SupConExperiment
-    Stage o-- ClassifierExperiment
-
-    HyperparameterStudy o-- SearchSpace
-    HyperparameterStudy o-- StudyConfiguration
-    HyperparameterStudy o-- StudyObjective
-    HyperparameterStudy ..> StudyResult
-    StudyConfiguration *-- ComponentSpec
-
-    StudyResult o-- ExperimentResult
-    TwoStageResult o-- ExperimentResult
+    TwoStagePlan *-- Study
+    run_two_stage ..> TwoStagePlan
+    run_two_stage ..> SupConExperiment
+    run_two_stage ..> ClassifierExperiment
+    run_two_stage ..> TwoStageResult
+    TwoStageResult o-- TrainingResult
 ```
 
 #### Ultralytics trainer and representation evaluation
@@ -666,7 +778,7 @@ classDiagram
     direction LR
 
     class UltralyticsTrainer {
-        +from_config(config_path)$
+        +from_yaml(config_path)$
         +train() DataFrame
         +tune() Path
         +export() str
@@ -686,7 +798,7 @@ classDiagram
     class DetectTask
     class ClassifyTask
     class PerClassMetricsRecorder {
-        +__call__(trainer)
+        +\_\_call\_\_(trainer)
         +frame()
     }
     class MlflowTrackingConfiguration {
@@ -728,24 +840,24 @@ classDiagram
 
 ### Invocation and arguments
 
-Every script below takes **one required positional YAML path**, plus argparse's
-`-h`/`--help` option:
+`smartrodent` is one `click` command group (`smartrodent/cli.py`, U6), installed as the
+`smartrodent` console script. Every subcommand below takes **one required positional YAML
+path**, plus `--help`:
 
 ```text
-python scripts/<script>.py [-h] CONFIGURATION
+smartrodent <command> [OPTIONS] CONFIG
 ```
 
-The positional argument is named `config` in most help messages and
-`configuration` in `train_classifier.py`, `train_two_stage.py` and
-`export_onnx_bundle.py`; its usage is the same. There is no `--config` flag, installed `smartrodent` command, or general
-command-line parameter-override interface. Set experiment parameters in YAML.
+There is no `--config` flag or general command-line parameter-override interface. Set
+experiment parameters in YAML. Each command imports its own stem only once it runs, so
+running one command never loads another command's dependencies (S1).
 
 For help without starting a workflow:
 
 ```bash
-python scripts/train_supcon.py --help
-python scripts/train_classifier.py --help
-python scripts/train_two_stage.py --help
+smartrodent train-supcon --help
+smartrodent train-classifier --help
+smartrodent train-two-stage --help
 ```
 
 Configuration paths and directory/weight paths inside configs are interpreted
@@ -755,35 +867,34 @@ different convention described under [portable dataset paths](#portable-dataset-
 
 ### Acquisition and data preparation
 
-For each row, invoke `python scripts/<script> configs/<configuration>`.
+For each row, invoke `smartrodent <command> configs/<configuration>`.
 These commands download, infer, or write dataset artifacts; they are not
 validation-only commands.
 
-| Script | Configuration(s) under `configs/` | Input, operation, and output |
+| Command | Configuration(s) under `configs/` | Input, operation, and output |
 | --- | --- | --- |
-| [`download_inaturalist_data.py`](scripts/download_inaturalist_data.py) | [`data_config_full.yaml`](configs/data_config_full.yaml), [`dataset_config_srilanka.yaml`](configs/dataset_config_srilanka.yaml) | Reads `data.inaturalist`; selects observations and downloads per-species `records.csv` and `imgs/` into `output_path`. |
-| [`download_lila_data.py`](scripts/download_lila_data.py) | [`data_config_lila.yaml`](configs/data_config_lila.yaml) | Reads `data.lila`; caches index/taxonomy/dataset metadata and downloads selected camera-trap images into class directories. |
-| [`filter_data_vlm.py`](scripts/filter_data_vlm.py) | [`filter_data_vlm_config_animal.yaml`](configs/filter_data_vlm_config_animal.yaml), [`filter_data_vlm_config_birds.yaml`](configs/filter_data_vlm_config_birds.yaml), [`filter_data_vlm_config_snakes.yaml`](configs/filter_data_vlm_config_snakes.yaml), [`filter_data_vlm_config_thermal.yaml`](configs/filter_data_vlm_config_thermal.yaml) | Reads species CSVs and source images; runs the selected Ollama/vLLM backend and writes task-labelled CSVs under `paths.output_root`. |
-| [`materialize_filtered_data.py`](scripts/materialize_filtered_data.py) | [`materialize_filtered_data.yaml`](configs/materialize_filtered_data.yaml) | Partitions records by rejection flags; writes `kept/` and `rejected/` metadata and relative image symlinks for review. |
-| [`reconcile_filtered_data.py`](scripts/reconcile_filtered_data.py) | [`reconcile_filtered_data.yaml`](configs/reconcile_filtered_data.yaml) | Reads original metadata and an already prepared human-corrected image tree; validates associations and writes `records_corrected.csv`. Does not perform the human review itself. |
-| [`split_dataset.py`](scripts/split_dataset.py) | [`dataset_splitter.yaml`](configs/dataset_splitter.yaml) | Discovers per-species CSVs using `paths.records_glob`; assigns train/validation/test rows and writes per-species split metadata. |
-| [`sample_training_dataset.py`](scripts/sample_training_dataset.py) | [`training_dataset_sampler.yaml`](configs/training_dataset_sampler.yaml) | Oversamples training rows using the script's custom rule; preserves non-training splits and saves metadata plus config/script snapshots. |
-| [`downsample_dataset.py`](scripts/downsample_dataset.py) | [`downsample_dataset.yaml`](configs/downsample_dataset.yaml) | Alternative metadata operation: caps each species CSV at `max_images_per_class` using `rng_seed`; does not copy images. Not a declared DVC stage. |
-| [`create_yolo_dataset.py`](scripts/create_yolo_dataset.py) | [`create_yolo_detector_dataset.yaml`](configs/create_yolo_detector_dataset.yaml), [`create_yolo_classifier_dataset.yaml`](configs/create_yolo_classifier_dataset.yaml) | Builds the configured `creator` once per `datasets` entry; runs SpeciesNet to write detector labels/source symlinks or classifier image crops into new destinations. |
+| `download` | [`data_config_full.yaml`](configs/data_config_full.yaml), [`dataset_config_srilanka.yaml`](configs/dataset_config_srilanka.yaml), [`data_config_lila.yaml`](configs/data_config_lila.yaml) | Builds an `AcquisitionPlan`; the configured `source` (`InaturalistSource` or `LilaSource`, D11) selects observations and downloads per-name `records.csv` and `imgs/` into `output_path`. |
+| `filter` | [`filter_data_vlm_config_animal.yaml`](configs/filter_data_vlm_config_animal.yaml), [`filter_data_vlm_config_birds.yaml`](configs/filter_data_vlm_config_birds.yaml), [`filter_data_vlm_config_snakes.yaml`](configs/filter_data_vlm_config_snakes.yaml), [`filter_data_vlm_config_thermal.yaml`](configs/filter_data_vlm_config_thermal.yaml) | Reads species CSVs and source images; runs the selected Ollama/vLLM backend and writes task-labelled CSVs under `paths.output_root`. |
+| `materialize` | [`materialize_filtered_data.yaml`](configs/materialize_filtered_data.yaml) | Partitions records by rejection flags; writes `kept/` and `rejected/` metadata and relative image symlinks for review. |
+| `reconcile` | [`reconcile_filtered_data.yaml`](configs/reconcile_filtered_data.yaml) | Reads original metadata and an already prepared human-corrected image tree; validates associations and writes `records_corrected.csv`. Does not perform the human review itself. |
+| `split` | [`dataset_splitter.yaml`](configs/dataset_splitter.yaml) | Discovers per-species CSVs using `paths.records_glob`; assigns train/validation/test rows and writes per-species split metadata. |
+| `sample` | [`training_dataset_sampler.yaml`](configs/training_dataset_sampler.yaml) | Oversamples training rows using the configured rule (`smartrodent.curation.oversampling:compute_oversampling` by default); preserves non-training splits and saves metadata plus config/rule-source snapshots. |
+| `downsample` | [`downsample_dataset.yaml`](configs/downsample_dataset.yaml) | Alternative metadata operation: caps each species CSV at `max_images_per_class` using `rng_seed`; does not copy images. Not a declared DVC stage. |
+| `create-dataset` | [`create_yolo_detector_dataset.yaml`](configs/create_yolo_detector_dataset.yaml), [`create_yolo_classifier_dataset.yaml`](configs/create_yolo_classifier_dataset.yaml) | Builds the configured `creator` once per `datasets` entry; runs SpeciesNet to write detector labels/source symlinks or classifier image crops into new destinations. |
 
 Examples—choose the relevant command, rather than executing this block as an
 unattended pipeline:
 
 ```bash
-python scripts/download_inaturalist_data.py configs/data_config_full.yaml
-python scripts/download_lila_data.py configs/data_config_lila.yaml
-python scripts/filter_data_vlm.py configs/filter_data_vlm_config_animal.yaml
-python scripts/materialize_filtered_data.py configs/materialize_filtered_data.yaml
-python scripts/reconcile_filtered_data.py configs/reconcile_filtered_data.yaml
-python scripts/split_dataset.py configs/dataset_splitter.yaml
-python scripts/sample_training_dataset.py configs/training_dataset_sampler.yaml
-python scripts/downsample_dataset.py configs/downsample_dataset.yaml
-python scripts/create_yolo_dataset.py configs/create_yolo_classifier_dataset.yaml
+smartrodent download configs/data_config_full.yaml
+smartrodent download configs/data_config_lila.yaml
+smartrodent filter configs/filter_data_vlm_config_animal.yaml
+smartrodent materialize configs/materialize_filtered_data.yaml
+smartrodent reconcile configs/reconcile_filtered_data.yaml
+smartrodent split configs/dataset_splitter.yaml
+smartrodent sample configs/training_dataset_sampler.yaml
+smartrodent downsample configs/downsample_dataset.yaml
+smartrodent create-dataset configs/create_yolo_classifier_dataset.yaml
 ```
 
 ### Training and tuning
@@ -793,19 +904,19 @@ These commands initialize models and start actual training. They do not expose
 
 | Command | Workflow and reported output |
 | --- | --- |
-| `python scripts/train_supcon.py configs/train_supcon_config.yaml` | One fresh standalone SupCon run, or an Optuna study; prints each final `last.ckpt` path and, for a study, the selected `best.ckpt`. |
-| `python scripts/train_classifier.py configs/train_classifier_config.yaml` | One fresh standalone CE classifier run, or an Optuna study; prints final checkpoints and, for a study, the selected `best.ckpt`. |
-| `python scripts/train_two_stage.py configs/train_two_stage_config.yaml` | SupCon run or study, encoder selection, then CE run or study; prints final classifier checkpoints and the selected classifier's `best.ckpt`. |
-| `python scripts/train_yolo.py configs/train_yolo_detector_config.yaml` (or `train_yolo_classifier_config.yaml`) | Ultralytics training of the configured `task`, then the configured export; prints the export location. |
-| `python scripts/tune_yolo.py configs/train_yolo_classifier_config.yaml` | Ultralytics `YOLO.tune` with the config's `tune_kwargs`; prints the tuning project directory. Never exports: the best weights and `best_hyperparameters.yaml` stay in the tuner's `<name or tune>[N]/` subdirectory of it (numbered on reruns). |
+| `smartrodent train-supcon configs/train_supcon_config.yaml` | One fresh standalone SupCon run, or an Optuna study; prints each final `last.ckpt` path and, for a study, the selected `best.ckpt`. |
+| `smartrodent train-classifier configs/train_classifier_config.yaml` | One fresh standalone CE classifier run, or an Optuna study; prints final checkpoints and, for a study, the selected `best.ckpt`. |
+| `smartrodent train-two-stage configs/train_two_stage_config.yaml` | SupCon run or study, encoder selection, then CE run or study; prints final classifier checkpoints and the selected classifier's `best.ckpt`. |
+| `smartrodent train-yolo configs/train_yolo_detector_config.yaml` (or `train_yolo_classifier_config.yaml`) | Ultralytics training of the configured `task`, then the configured export; prints the export location. |
+| `smartrodent tune-yolo configs/train_yolo_classifier_config.yaml` | Ultralytics `YOLO.tune` with the config's `tune_kwargs`; prints the tuning project directory. Never exports: the best weights and `best_hyperparameters.yaml` stay in the tuner's `<name or tune>[N]/` subdirectory of it (numbered on reruns). |
 
-`train_supcon.py` and `train_classifier.py` run an Optuna study instead of the
+`train-supcon` and `train-classifier` run an Optuna study instead of the
 single configured run when the configuration has a top-level `tuning` section;
 without it, search tags are rejected. In
-`train_two_stage.py`, the root `tuning` section chooses the stages that run as
+`train-two-stage`, the root `tuning` section chooses the stages that run as
 studies. See [Hyperparameter studies with Optuna](#hyperparameter-studies-with-optuna).
 
-The two Ultralytics scripts are separate from the modern SupCon/CE experiment
+The two Ultralytics commands are separate from the modern SupCon/CE experiment
 implementation. Each copies its config into the training or tuning project
 directory before it runs; the device comes from `device` in the config.
 
@@ -813,8 +924,8 @@ directory before it runs; the device comes from `device` in the config.
 
 | Command | Workflow and reported output |
 | --- | --- |
-| `python scripts/export_onnx_bundle.py configs/export_onnx_bundle_srilanka.yaml` (or `export_onnx_bundle_inaturalist.yaml`) | Reads the registered CE classifier from MLflow (no training) and writes a new bundle directory for `sentinel-rat-ml-pipeline`; prints `Bundle written: <output_directory>`. Details under [Sharing ONNX exports](#sharing-onnx-exports). |
-| `python scripts/export_ultralytics_bundle.py configs/export_ultralytics_bundle.yaml` | Exports an Ultralytics classifier or detector `best.pt` to ONNX (no training) and writes a new bundle directory; prints `Bundle written: <output_directory>`. Details under [Bundles from Ultralytics checkpoints](#bundles-from-ultralytics-checkpoints). |
+| `smartrodent export-onnx configs/export_onnx_bundle_srilanka.yaml` (or `export_onnx_bundle_inaturalist.yaml`) | Reads the registered CE classifier from MLflow (no training) and writes a new bundle directory for `sentinel-rat-ml-pipeline`; prints `Bundle written: <output_directory>`. Details under [Sharing ONNX exports](#sharing-onnx-exports). |
+| `smartrodent export-ultralytics configs/export_ultralytics_bundle.yaml` | Exports an Ultralytics classifier or detector `best.pt` to ONNX (no training) and writes a new bundle directory; prints `Bundle written: <output_directory>`. Details under [Bundles from Ultralytics checkpoints](#bundles-from-ultralytics-checkpoints). |
 
 ## Configuration guide
 
@@ -834,8 +945,8 @@ which use `task`, `train_kwargs`, `tune_kwargs`, and `export_kwargs`.
 
 | Family | Main structure/options |
 | --- | --- |
-| iNaturalist | `data.inaturalist`: `output_path`, species, years or year range, observation/license filters, caps, cache/retry settings. |
-| LILA | `data.lila`: output path, index/taxonomy URLs, dataset-to-license mapping, allowed licenses, classes, cap, seed, `max_retries`/`backoff_factor`. |
+| iNaturalist | `output_path`, `names` (species), `max_retries`/`backoff_factor` (image downloads), and `source: {name: InaturalistSource, parameters}`: years or year range, observation/license filters, caps, cache/API-retry settings (D11). |
+| LILA | `output_path`, `names` (classes), `max_retries`/`backoff_factor` (image downloads), and `source: {name: LilaSource, parameters}`: index/taxonomy URLs, dataset-to-license mapping, allowed licenses, `classes` (must match `names`; needed to rank ambiguous labels), cap, seed (D11). |
 | VLM filters | Input/output `paths`, optional `species`, and a `filter` section: `taskname`, `answer_schema` (its `label` enum defines the labels), prompts that cite it as `{answer_schema}`, column names, and `backend: {name, parameters}` (`OllamaBackend` or `VllmBackend`, whose `engine`/`sampling` pass through to vLLM). |
 | Review materialization/reconciliation | Input/output paths, rejection-column prefix or corrected partition/column lists, accepted image suffixes. |
 | Splitting/sampling/downsampling | Input/output metadata roots, record discovery, split/sampling rules, seeds, or per-class caps. |
@@ -845,12 +956,12 @@ which use `task`, `train_kwargs`, `tune_kwargs`, and `export_kwargs`.
 | Optuna studies | A standalone SupCon or CE configuration with `!suggest-*` tags plus a top-level `tuning` section; see [Hyperparameter studies with Optuna](#hyperparameter-studies-with-optuna). |
 | Ultralytics trainer | `task` (`detect`/`classify`), `model`, `dataset`, native `train_kwargs`/`export_kwargs`, optional `tune_kwargs` (`iterations`, `space`, real overrides), and optional wrapper-specific `mlflow` settings. |
 | Model cards | [`model_card_template.yaml`](configs/model_card_template.yaml): model, classes, validation, provenance, and editable narrative. |
-| ONNX bundle export | [`export_onnx_bundle_inaturalist.yaml`](configs/export_onnx_bundle_inaturalist.yaml), [`export_onnx_bundle_srilanka.yaml`](configs/export_onnx_bundle_srilanka.yaml): `tracking_uri`, `registered_model_name`, `alias` (default `champion`; ignored when `version` is set), optional `version`, `output_directory`, and `taxonomy` (label to `Taxon` fields). Read with plain `yaml.safe_load` and passed to `OnnxBundleExporter` as keyword arguments. |
-| Ultralytics bundle export | [`export_ultralytics_bundle.yaml`](configs/export_ultralytics_bundle.yaml): `checkpoint`, `model_card_template`, `output_directory`, `info` (`name`, `version`, `description`), `taxonomy` (classifiers only), and `confidence` (detectors only). Card templates: [`model_card_template_ultralytics_classifier.yaml`](configs/model_card_template_ultralytics_classifier.yaml), [`model_card_template_ultralytics_detector.yaml`](configs/model_card_template_ultralytics_detector.yaml). |
+| ONNX bundle export | [`export_onnx_bundle_inaturalist.yaml`](configs/export_onnx_bundle_inaturalist.yaml), [`export_onnx_bundle_srilanka.yaml`](configs/export_onnx_bundle_srilanka.yaml): `tracking_uri`, `registered_model_name`, `alias` (default `champion`; ignored when `version` is set), optional `version`, `output_directory`, and `taxonomy` (label to `Taxon` fields). Parsed into `OnnxBundleConfiguration` (U5), then passed to `OnnxBundleExporter`. |
+| Ultralytics bundle export | [`export_ultralytics_bundle.yaml`](configs/export_ultralytics_bundle.yaml): `checkpoint`, `model_card_template`, `output_directory`, `info` (`name`, `version`, `description`), `taxonomy` (classifiers only), and `confidence` (detectors only). Parsed into `UltralyticsBundleConfiguration` (U5), then passed to `UltralyticsBundleExporter`. Card templates: [`model_card_template_ultralytics_classifier.yaml`](configs/model_card_template_ultralytics_classifier.yaml), [`model_card_template_ultralytics_detector.yaml`](configs/model_card_template_ultralytics_detector.yaml). |
 
 ### Search tags and coupled values
 
-The training CLIs load configurations with `smartrodent.config_loading`, which
+The training CLIs load configurations with `smartrodent.core.config.loading`, which
 knows the study tags `!suggest-float`, `!suggest-int`, `!suggest-categorical`
 and `!coupled`; plain `yaml.safe_load()` does not accept them. Tags require a
 `tuning` section (in a two-stage document: `tuning.<stage>`); a configuration
@@ -921,7 +1032,7 @@ champion is selected; a study ranks trials by the configured objective and
 requires validation.
 
 Both stages train in the precision set by `trainer.precision` and start fresh
-optimizer state. The scripts do not expose training resumption.
+optimizer state. The commands do not expose training resumption.
 
 ### Inspect configuration without training
 
@@ -929,8 +1040,9 @@ There is no validation-only CLI flag, but the library configuration loaders
 validate settings without constructing models or starting runs:
 
 ```python
-from smartrodent.stage_configurations import SupConConfiguration
-from smartrodent.two_stage_training import TwoStageConfiguration, TwoStagePlan
+from smartrodent.training.lightning.configuration import SupConConfiguration
+from smartrodent.training.pipelines.configuration import TwoStageConfiguration
+from smartrodent.training.pipelines.pipelines import TwoStagePlan
 
 supcon = SupConConfiguration.from_yaml("configs/train_supcon_config.yaml")
 pipeline = TwoStageConfiguration.from_yaml("configs/train_two_stage_config.yaml")
@@ -940,11 +1052,13 @@ plan = TwoStagePlan(
 print(len(plan.supcon_configurations), len(plan.classifier_candidates))
 ```
 
-`ClassifierConfiguration.from_yaml(path)` (from `smartrodent.stage_configurations`) does the same for a single classifier
+`ClassifierConfiguration.from_yaml(path)` (from `smartrodent.training.lightning.configuration`) does the same for a single classifier
 run.
 
-Study configurations prevalidate the same way: `StageStudy.from_yaml(SUPCON, path)` and
-`StageStudy.from_yaml(CLASSIFIER, path)` (`SUPCON` and `CLASSIFIER` from `smartrodent.stages`, `StageStudy` from `smartrodent.training_studies`) parse the
+Study configurations prevalidate the same way: `Study.from_yaml(SupConExperiment, path)` and
+`Study.from_yaml(ClassifierExperiment, path)` (the experiment classes from
+`smartrodent.training.lightning.supcon_training`/`classifier_training`, `Study`
+from `smartrodent.training.study.study`) parse the
 `tuning` section and search space and build every prevalidated candidate. They
 do not open the Optuna storage or start trials. `is_study_configuration(path)`
 reports whether a file has a `tuning` section.
@@ -957,21 +1071,28 @@ task (encoder, freeze, head and reinitialization checks).
 
 ### Acquisition and filtering
 
-The iNaturalist downloader reads `data.inaturalist` and stores one species
-folder with `records.csv` and `imgs/`. Choose species, observation years,
-quality grade, allowed licenses, and download caps in its config. Configurations
-are copied into outputs for provenance, and the script logs to the console and to
-`inaturalist_dataset.log` in the output folder.
+The iNaturalist downloader builds an `AcquisitionPlan` naming `InaturalistSource`
+and stores one species folder with `records.csv` and `imgs/` per configured
+name. Choose species (`names`), observation years, quality grade, allowed
+licenses, and download caps in its config. Configurations are copied into
+outputs for provenance (`snapshot_config`, A2), and the command logs to the
+console and to `inaturalist_dataset.log` in the output folder. A permanently
+missing image (404/410) is skipped and logged rather than failing the run (B5);
+a run killed mid-download cannot leave a truncated file a later run accepts,
+since images are written atomically (B7).
 
 LILA uses dataset-level licenses and a taxonomy mapping to match configured
 Latin taxa or raw labels such as `empty` and `vehicle`. Its image cap is per
 class **and per LILA dataset**. Sequence-aware sampling uses the configured seed;
-metadata is cached under the LILA output, and the script logs to
+metadata is cached under the LILA output, and the command logs to
 `lila_dataset.log` there. LILA has its own DVC download stage but
-is not automatically merged into the iNaturalist filtering branch.
+is not automatically merged into the iNaturalist filtering branch. Both
+downloaders share the same `ImageAcquisition`/`ImageDownloader` behind
+`AcquisitionPlan`; only the configured `source` (`InaturalistSource` or
+`LilaSource`) differs.
 
 The animal, flying-bird, and snake VLM filters annotate metadata in sequence.
-The thermal-filter config is an additional direct-script workflow, not a stage
+The thermal-filter config is an additional direct-command workflow, not a stage
 in the current DVC graph. Backend selection, prompts, model names, batching, and
 input/output paths come from each filter config. The answer schema is written once
 in the config: the backend enforces it and the prompt cites it. Each label gets a
@@ -1012,10 +1133,15 @@ detector (`SpeciesNetDetector` with its inference options) and a layout. The
 links to source images. Both preserve existing split assignments and oversampled
 rows and require a new destination directory. One detector serves every dataset of
 a configuration; its weights load lazily when inference is first needed, not
-during configuration loading.
+during configuration loading. `SpeciesNetDetector`'s `pad_width`/`pad_height`
+(default `0.0`) grow each detected box by that fraction of its own size, split
+evenly around its center and shifted inward at an image edge rather than
+exceeding it — the `classifier` layout crops the padded box, and the
+`detector` layout writes it as the label's ground-truth box. Useful for
+experimenting with how much background a classifier sees.
 
 ```python
-from smartrodent.yolo_dataset_creation import DatasetCreationPlan
+from smartrodent.cropping.configuration import DatasetCreationPlan
 
 plan = DatasetCreationPlan.from_yaml("configs/create_yolo_classifier_dataset.yaml")
 creators = plan.creators()  # reads and checks every dataset's records
@@ -1036,7 +1162,7 @@ arbitrary input list.
 ### Standalone SupCon
 
 ```bash
-python scripts/train_supcon.py configs/train_supcon_config.yaml
+smartrodent train-supcon configs/train_supcon_config.yaml
 ```
 
 `classes_per_batch` (P) selects distinct classes and `samples_per_class` (M)
@@ -1058,7 +1184,7 @@ A single run writes directly to `output_directory`; a study writes one
 ### Standalone CE classifier
 
 ```bash
-python scripts/train_classifier.py configs/train_classifier_config.yaml
+smartrodent train-classifier configs/train_classifier_config.yaml
 ```
 
 The encoder is either configured (`encoder: {name, parameters}`, e.g.
@@ -1097,7 +1223,7 @@ trial and a `study.yaml` report. Each run writes `best.ckpt`, `last.ckpt`,
 ### Two-stage SupCon → CE
 
 ```bash
-python scripts/train_two_stage.py configs/train_two_stage_config.yaml
+smartrodent train-two-stage configs/train_two_stage_config.yaml
 ```
 
 The root owns shared data, output root, and MLflow settings. `supcon` and
@@ -1129,8 +1255,8 @@ selection uses existing validation data, never a test split. See
 
 ### Ultralytics trainer
 
-`train_yolo.py` and `tune_yolo.py` delegate to Ultralytics through
-`smartrodent.yolo_training`. One config describes one setup:
+`train-yolo` and `tune-yolo` delegate to Ultralytics through
+`smartrodent.training.ultralytics.yolo_training`. One config describes one setup:
 
 - `task: detect | classify` selects the dataset layout (`<dataset>/data.yaml` or
   `<dataset>/train`) and the per-class metrics.
@@ -1194,8 +1320,8 @@ tuning:
 ```
 
 ```bash
-python scripts/train_supcon.py path/to/supcon_study.yaml
-python scripts/train_classifier.py path/to/classifier_study.yaml
+smartrodent train-supcon path/to/supcon_study.yaml
+smartrodent train-classifier path/to/classifier_study.yaml
 ```
 
 ### Search tags
@@ -1292,7 +1418,7 @@ own storage holds the choice index.
 ```text
 <output_directory>/
   study.yaml
-  training.log       # Written by the training script (standalone studies)
+  training.log       # Written by the training command (standalone studies)
   trial_0000/        # Same artifacts as one standalone SupCon or CE run
   trial_0001/
   ...
@@ -1380,14 +1506,14 @@ are never registered.
 ### Modern experiment artifacts
 
 Both stages write the same files into their output directory. The training
-scripts add one more file, `training.log`, which belongs to the script's
+commands add one more file, `training.log`, which belongs to the command's
 `output_directory` rather than to each stage:
 
 | Artifact | File |
 | --- | --- |
 | Concrete owned configuration | `config.yaml` |
 | Epoch metrics and hyperparameters | `metrics.csv`, `hparams.yaml` |
-| Console and log-file output of the script (`train_supcon.py`, `train_classifier.py`, `train_two_stage.py`) | `training.log`: INFO messages incl. Lightning's and Python warnings, with `logging.suppress` messages kept here but hidden on the console. Standalone run: the output directory; study: the study root next to `study.yaml`; two-stage run: the root `output_directory`, not the stage directories. Messages are appended on a rerun. |
+| Console and log-file output of the command (`train-supcon`, `train-classifier`, `train-two-stage`) | `training.log`: INFO messages incl. Lightning's and Python warnings, with `logging.suppress` messages kept here but hidden on the console. Standalone run: the output directory; study: the study root next to `study.yaml`; two-stage run: the root `output_directory`, not the stage directories. Messages are appended on a rerun. |
 | Latest weights | `last.ckpt` |
 | Selected best weights | `best.ckpt` |
 | Selected snapshot cards | `best.model_card.yaml` / `.md` |
@@ -1409,7 +1535,7 @@ For a two-stage experiment with a SupCon study and a single classifier run:
 <output_directory>/
   config.yaml
   selection.yaml
-  training.log               # Written by train_two_stage.py
+  training.log               # Written by train-two-stage
   supcon/
     study.yaml
     trial_0000/              # One directory per SupCon trial
@@ -1453,8 +1579,8 @@ Both stages reload without the original starting weights or notebook session:
 
 ```python
 from ultralytics import YOLO
-from smartrodent.classifier_task import ClassifierTask
-from smartrodent.supcon_task import SupConTask
+from smartrodent.training.lightning.classifier_task import ClassifierTask
+from smartrodent.training.lightning.supcon_task import SupConTask
 
 supcon = SupConTask.load_from_checkpoint(
     "runs/supcon_standalone_xl_srilanka_lr-00001/best.ckpt", map_location="cpu"
@@ -1468,10 +1594,12 @@ print(classifier.label_names)  # Species name -> integer ID.
 native = YOLO("runs/classifier_xl_srilanka/trial_0000/best.pt", task="classify")
 ```
 
-Custom encoder modules must be importable wherever a checkpoint or a registered
-model is loaded: checkpoints store the encoder's `module:attr` spec, and
-registered models are pickled. Pickled objects must come from trusted sources and
-require compatible installed PyTorch/Ultralytics/library versions.
+Custom encoder modules must be importable wherever a checkpoint is loaded:
+checkpoints store the encoder's `module:attr` spec. No model is pickled (D13):
+a registered version's source is the run's own `best_model/` artifact folder
+(checkpoint, ONNX, config, cards), already logged to the run; loading it means
+loading that checkpoint into the task class named by the stage, which needs
+only the current code, not the module path the model was trained under.
 
 ### Sharing ONNX exports
 
@@ -1517,11 +1645,11 @@ names = ast.literal_eval(metadata["names"])  # CE classifier only.
 print(names[int(output.argmax(axis=1)[0])])
 ```
 
-To hand a registered classifier to `sentinel-rat-ml-pipeline`, `scripts/export_onnx_bundle.py`
+To hand a registered classifier to `sentinel-rat-ml-pipeline`, `smartrodent export-onnx`
 writes a bundle (schema 1) from MLflow instead of from a local checkpoint:
 
 ```bash
-python scripts/export_onnx_bundle.py configs/export_onnx_bundle_srilanka.yaml
+smartrodent export-onnx configs/export_onnx_bundle_srilanka.yaml
 ```
 
 It resolves the registered model's `champion` alias (the `alias` setting) or an
@@ -1551,8 +1679,9 @@ errors.
 
 For library-driven execution, use `SupConExperiment(configuration).run_with_result()`,
 `ClassifierExperiment(configuration).run_with_result()`,
-`StageStudy.from_yaml(SUPCON, path).run()`, `StageStudy.from_yaml(CLASSIFIER, path).run()`, or
-`TwoStageExperiment(configuration).run()`. These **execute training**. Studies
+`run_stage_from_yaml(SupConExperiment, path)`, `run_stage_from_yaml(ClassifierExperiment, path)`
+(`smartrodent.training.pipelines`, dispatching to a study or a single run), or
+`run_two_stage(configuration)`. These **execute training**. Studies
 return a `StudyResult` with every completed trial result and the selected one. The
 single-experiment `run()` methods return `last.ckpt`; structured results expose
 best/last paths, best epoch/value, tracked metric/direction, validation identity,
@@ -1560,11 +1689,11 @@ and tracking information.
 
 ### Bundles from Ultralytics checkpoints
 
-`scripts/export_ultralytics_bundle.py` turns an Ultralytics `best.pt`
+`smartrodent export-ultralytics` turns an Ultralytics `best.pt`
 (classifier or detector) into a bundle without MLflow:
 
 ```bash
-python scripts/export_ultralytics_bundle.py configs/export_ultralytics_bundle.yaml
+smartrodent export-ultralytics configs/export_ultralytics_bundle.yaml
 ```
 
 It exports a copy of the checkpoint, so the run folder is not touched, at the
@@ -1604,7 +1733,7 @@ Generic rendering is also available independently:
 
 ```python
 from pathlib import Path
-from smartrodent.model_card import load_card_template, render_model_card
+from smartrodent.core.model_card import load_card_template, render_model_card
 
 card = load_card_template(Path("configs/model_card_template.yaml"))
 card["model"]["name"] = "rodent-species"
@@ -1651,8 +1780,8 @@ whereas its DVC stage declares a stage-7 dependency and `stage8_yolo_detector`
 output. Align configs and stage `deps`/`outs` for the intended dataset before
 reproduction; DVC does not rewrite paths inside YAML for you.
 
-The three modern training scripts (`train_supcon.py`, `train_classifier.py`,
-`train_two_stage.py`), the ONNX bundle export, downsampling, and thermal
+The three modern training commands (`train-supcon`, `train-classifier`,
+`train-two-stage`), the ONNX bundle export, downsampling, and thermal
 filtering **do not currently have DVC stages**. Execute those directly or explicitly add a suitable stage
 when integrating them; do not assume `dvc repro` runs them.
 
@@ -1708,7 +1837,6 @@ mlflow:
   tracking_uri: sqlite:///mlflow.db
   experiment_name: rodent-experiments
   registered_model_name: rodent-classifier  # null disables registry publication
-  model_artifact_name: classifier
   champion_alias: champion
   dataset_revision: null  # Optional immutable input-data revision
 ```
@@ -1760,9 +1888,10 @@ from DVC; set it deliberately when comparing versioned input data.
 
 Modern CE publication and ranking are separate:
 
-1. Each run's or trial's selected `best.ckpt` is restored and published as a
-   registered model version (the whole `ClassifierTask`, or the native model for
-   `native_checkpoint: true`, with `best.pt` logged beside the checkpoint), with completed cards and comparison metadata.
+1. Each run's or trial's `best_model/` artifacts (checkpoint, ONNX, config,
+   cards, and `best.pt` for `native_checkpoint: true`) are logged to the run,
+   then registered as a version whose source is that artifact folder (no
+   model is pickled, D13), with comparison metadata as version tags.
 2. A study defers alias movement until **all** trials have trained and
    published successfully. A trial failure that stops the study prevents
    promotion of a partial winner; already created runs/versions are not rolled
@@ -1793,7 +1922,7 @@ SupCon registration and applies the CE policy to classifier candidates only.
 
 ### Ultralytics trainer tracking
 
-The `train_yolo.py` and `tune_yolo.py` scripts use this distinct schema:
+The `train-yolo` and `tune-yolo` commands use this distinct schema:
 
 ```yaml
 mlflow:
@@ -1841,17 +1970,17 @@ weights and use substantial GPU resources; enable them intentionally.
 | --- | --- |
 | Package/module import fails | Activate the editable project environment; include `experiments` for the documented CLI environment, even if tracking is disabled. |
 | Config or input path is not found | Run from the repository root or use appropriate absolute paths; paths are not rebased to the YAML directory. Sample configs refer to existing local datasets/checkpoints, not bundled assets. |
-| Unknown YAML tag | Only the training CLIs/library loaders accept the study tags (`!suggest-*`, `!coupled`); other scripts and tags are plain YAML. |
+| Unknown YAML tag | Only the training CLIs/library loaders accept the study tags (`!suggest-*`, `!coupled`); other commands and tags are plain YAML. |
 | Dataset class is missing/empty | Verify exact species-directory names, selected population, split paths, and indexed suffixes. Modern datasets default to `.jpg` and `.png`. |
 | Encoder or head setup fails before training | Check that freeze/reinitialization prefixes exist in the encoder, that `head: full` and `native_checkpoint` are used with an encoder that offers `reinitialize_post_pooling`/`to_native`, and that the checkpoint was written by this version (old SupCon `best.pt` files cannot be used). |
-| CUDA/backend failure | Check installed hardware/runtime and the modern `trainer.accelerator`/`devices` settings; the Ultralytics scripts take the device from `device` in the config and do not mask GPUs. |
+| CUDA/backend failure | Check installed hardware/runtime and the modern `trainer.accelerator`/`devices` settings; the Ultralytics commands take the device from `device` in the config and do not mask GPUs. |
 | Search tag rejected with "add a tuning section" | A configuration without `tuning` (two-stage: without a `tuning` entry for that stage) is a single run. Add the section or replace the tags with values. |
 | Study refuses to start or resume | The `study_name` already exists without `load_if_exists: true`, or its stored search space, objective, direction, or encoder checksums differ. Use a new `study_name` and `output_directory`. |
 | Study ends with no completed trial | Inspect each trial's `state` and `error` in `study.yaml`; pruned and failed trials are never selected. |
-| `OnnxBundleError` from `export_onnx_bundle.py` | The output directory is not empty; the alias or version is not in the registry; the source run has no `best_model/best.onnx`, `best.model_card.md` or `config.yaml` (it was trained without `onnx_export` or tracking, or before `config.yaml` was logged to the run); or the `taxonomy` labels differ from the model's labels. Nothing is written in these cases. |
-| `OnnxBundleError` from `export_ultralytics_bundle.py` | The output directory is not empty, the task is not `classify` or `detect`, a detector has no `confidence`, or the `taxonomy` labels differ from the classifier's labels. Nothing is written in these cases. |
+| `OnnxBundleError` from `export-onnx` | The output directory is not empty; the alias or version is not in the registry; the source run has no `best_model/best.onnx`, `best.model_card.md` or `config.yaml` (it was trained without `onnx_export` or tracking, or before `config.yaml` was logged to the run); or the `taxonomy` labels differ from the model's labels. Nothing is written in these cases. |
+| `OnnxBundleError` from `export-ultralytics` | The output directory is not empty, the task is not `classify` or `detect`, a detector has no `confidence`, or the `taxonomy` labels differ from the classifier's labels. Nothing is written in these cases. |
 | No validated winner or champion | Check validation configuration; training-only results are not validated candidates. |
 | Champion metadata rejected | Compare scorer/options, split identity, labels, direction, and revision; do not erase provenance simply to force promotion. |
-| DVC reports missing outputs or ignores a changed input | Compare the script's configured paths with declared `deps`/`outs` and listed code dependencies; current example configs and graph are not fully aligned. |
+| DVC reports missing outputs or ignores a changed input | Compare the command's configured paths with declared `deps`/`outs` and listed code dependencies; current example configs and graph are not fully aligned. |
 | Rerun replaced outputs or failed after partial publication | Use a new output root; inspect the current summary, completed artifacts, and tracking runs. There is no automatic resume or cross-artifact/registry rollback. |
 | Checkpoint best-state publication fails on a filesystem | Modern checkpoint storage requires hard-link support and a single writer per run directory. |

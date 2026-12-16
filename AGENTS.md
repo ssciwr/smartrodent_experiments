@@ -20,10 +20,10 @@ object-detection and classification of camera trap images of small animals: rode
 ## Structure
 
 - dvc.yaml: Contains pipeline definition
-- scripts: Contains excecutable scripts. These make up the steps of the dvc pipeline
 - datasets: Contains image data, raw and processed
 - configs: Contains yaml files that parameterize pipeline steps
-- src/smartrodent: Contains the library code
+- src/smartrodent: Contains the library code, including the `smartrodent` CLI (`cli.py`); each
+  `dvc.yaml` step runs one `smartrodent <command>` of it
 
 ## Usage
 
@@ -33,6 +33,7 @@ This project uses DVC as its core driver.
 - Always run from an activated virtual environment with this project installed in it in editable mode (because this is still WIP)
 - Run a step using: `dvc repor 'step_name'`
 - Run tests with `pytest --cov=smartrodent --cov-report=term-missing` to run the tests and get line coverage report and `pytest --cov=smartrodent --cov-report=term-missing --cov-branch` to get branch coverage. Both are important
+- Run `lint-imports` to check the package layering contracts in `pyproject.toml` (`[tool.importlinter]`); it must pass alongside the test suite
 
 ## Restrictions
 
