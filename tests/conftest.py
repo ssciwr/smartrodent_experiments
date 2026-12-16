@@ -20,7 +20,9 @@ from smartrodent.core.logging_setup import THIRD_PARTY_LOGGERS
 # An explicit CUDA_VISIBLE_DEVICES (for opt-in GPU markers) takes precedence.
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 
-pytest_plugins = []
+pytest_plugins = [
+    "http_test_support",
+]
 
 
 @pytest.fixture(scope="module")

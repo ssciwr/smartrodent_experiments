@@ -1,6 +1,68 @@
-data:
-  lila:
-    output_path: datasets/lila
+output_path: datasets/lila
+# Bounds image-download request retries; the source has its own retry settings.
+max_retries: 5
+backoff_factor: 0.5
+# Classes are Latin taxon names of any rank (species, genus, family, ...) or
+# raw LILA labels such as car or vehicle. Matching ignores case. A LILA
+# label matching several classes goes to the most specific one, e.g. with
+# both "Rattus" and "Rattus rattus", "ship rat" -> Rattus rattus and the
+# genus-only "rat" -> Rattus. An image with several classes is put in each.
+# Omit empty and other blank labels to skip downloads of blank-only records.
+# Also listed in source.parameters.classes: the source needs every configured
+# class to resolve this ranking, even when retrieving just one of them.
+names:
+  - Rattus norvegicus # brown rat
+  - Rattus rattus # black rat
+  - Mus musculus # house mouse
+  - Apodemus agrarius # striped field mouse
+  - Apodemus flavicollis # yellow-necked field mouse
+  - Apodemus sylvaticus # wood mouse
+  - Arvicola amphibius
+  - Microtus arvalis
+  - Clethrionomys glareolus
+  - Microtus agrestis
+  - Crocidura leucodon
+  - Sorex araneus
+  - Sorex minutus
+  - Sorex coronatus
+  # rodents in sri lanka
+  - Suncus murinus
+  - Bandicota indica # greater bandicoot rat
+  - Bandicota bengalensis # lesser bandicoot rat
+  - Mus booduga # little indian field mouse
+  - Vandeleuria oleraceus
+  # snakes
+  - Vipera berus # common european adder
+  - Coronella austriaca # smooth snake
+  - Natrix natrix # grass snake
+  - Natrix helvetica # barred grass snake
+  # snakes in sri lanka
+  - Ptyas mucosa
+  - Bungarus caeruleus
+  - Naja naja
+  - Daboia russelii
+  - Coelognathus helena
+  # predators from sri lanka
+  - Spilornis cheela
+  - Varanus bengalensis
+  - Centropus sinensis
+  - Pavo cristatus # peacock
+  # predators of snakes and rodents (birds, mammals)
+  - Vulpes vulpes # red fox
+  - Buteo buteo # common buzzard
+  - Meles meles # european badger
+  - Ciconia ciconia # white stork
+  - Ardea cinerea # grey heron
+  - Felis catus # house cat
+  - Canis familiaris # domestic dog
+  # non animal stuff
+  - car
+  - vehicle
+  - motorcycle
+source:
+  # Source class in smartrodent.acquisition.sources, or "module:Class".
+  name: LilaSource
+  parameters:
     index_url: https://lila.science/wp-content/uploads/2023/06/lila_camera_trap_datasets.csv
     taxonomy_url: https://lila.science/public/lila-taxonomy-mapping_release.csv
     # LILA dataset name (as in the LILA index) -> license. LILA publishes one
@@ -29,12 +91,7 @@ data:
       - cdla-permissive-1.0
       - cc-by-4.0
       - public-domain
-    # Classes are Latin taxon names of any rank (species, genus, family, ...) or
-    # raw LILA labels such as car or vehicle. Matching ignores case. A LILA
-    # label matching several classes goes to the most specific one, e.g. with
-    # both "Rattus" and "Rattus rattus", "ship rat" -> Rattus rattus and the
-    # genus-only "rat" -> Rattus. An image with several classes is put in each.
-    # Omit empty and other blank labels to skip downloads of blank-only records.
+    # Must match the top-level names list: see the comment there.
     classes:
       - Rattus norvegicus # brown rat
       - Rattus rattus # black rat
