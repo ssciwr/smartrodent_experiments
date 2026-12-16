@@ -21,6 +21,7 @@ from smartrodent.core.logging_setup import THIRD_PARTY_LOGGERS
 os.environ.setdefault("CUDA_VISIBLE_DEVICES", "")
 
 pytest_plugins = [
+    "bundle_test_support",
     "http_test_support",
 ]
 
