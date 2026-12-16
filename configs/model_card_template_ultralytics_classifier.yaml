@@ -1,4 +1,4 @@
-# Model card of an Ultralytics classifier bundle (scripts/export_ultralytics_bundle.py).
+# Model card of an Ultralytics classifier bundle (`smartrodent export-ultralytics`).
 # The exporter fills model, classes, validation, and provenance. Every other field is
 # authored: edit it for the model at hand.
 model:
