@@ -9,9 +9,10 @@ discovery pattern, iteration order and resolution strictness (S2) rather than
 being forced onto one fixed policy.
 
 ``discover`` serves callers that only need the records.csv files themselves
-(the ``filter`` and ``split`` CLI commands, ``curation.downsampling``).
+(the ``filter`` and ``split`` CLI commands).
 Callers that must also notice a species directory with no records.csv yet
-(``curation.materialization``, ``curation.reconciliation``) keep their own
+(``curation.downsampling``, ``curation.materialization``,
+``curation.reconciliation``) keep their own
 directory-iteration loop, since a glob silently skips what is not there.
 """
 
@@ -21,22 +22,17 @@ from pathlib import Path
 import pandas as pd
 
 
-def discover(
-    root: Path, pattern: str = "*/records.csv", *, sort: bool = True
-) -> list[Path]:
-    """Find every species' records.csv under a root directory.
+def discover(root: Path, pattern: str = "*/records.csv") -> list[Path]:
+    """Find every species' records.csv under a root directory, in sorted order.
 
     Args:
         root: Directory holding one subdirectory per species.
         pattern: Glob pattern, relative to root, matching each species' file.
-        sort: Return paths in sorted order; some callers rely on this for
-            reproducible iteration, others do not need it.
 
     Returns:
-        Matching paths, sorted unless ``sort`` is False.
+        Matching paths in sorted order, for reproducible iteration.
     """
-    paths = root.glob(pattern)
-    return sorted(paths) if sort else list(paths)
+    return sorted(root.glob(pattern))
 
 
 def read(path: Path) -> pd.DataFrame:

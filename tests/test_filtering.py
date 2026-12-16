@@ -4,10 +4,10 @@ import pandas as pd
 import pytest
 import yaml
 from bundle_test_support import write_stage_config, write_stage_records
-from cli_test_support import invoke
 from vlm_test_support import ANSWER_SCHEMA, ScriptedBackend, answer
 
 from smartrodent.curation import filtering
+from smartrodent.curation.filtering import filter_records
 from smartrodent.curation.vlm_filter import VLMFilter
 
 
@@ -26,7 +26,7 @@ def test_filter_rejects_a_missing_input_root(tmp_path):
     )
 
     with pytest.raises(FileNotFoundError, match="Input root does not exist"):
-        invoke("filter", config)
+        filter_records(config)
 
 
 @pytest.mark.parametrize("absolute_input", [False, True])
@@ -68,9 +68,7 @@ def test_filter_reads_from_shared_root_and_preserves_paths_for_all_species(
         },
     )
 
-    result = invoke("filter", config)
-
-    assert result.exit_code == 0
+    filter_records(config)
     assert backend.image_paths == [
         dataset_root / path for path in records_by_species["Mus musculus"]["image_path"]
     ]
@@ -119,9 +117,7 @@ def test_a_species_already_filtered_is_skipped_on_rerun(bundle, tmp_path, monkey
         },
     )
 
-    result = invoke("filter", config)
-
-    assert result.exit_code == 0
+    filter_records(config)
     assert backend.image_paths == [
         dataset_root / path
         for path in records_by_species["Sorex araneus"]["image_path"]
@@ -163,7 +159,7 @@ def test_an_earlier_species_is_written_before_a_later_species_fails(
     )
 
     with pytest.raises(RuntimeError, match="inference failed"):
-        invoke("filter", config)
+        filter_records(config)
 
     filtered = pd.read_csv(output_root / "Mus musculus" / "records.csv")
     assert filtered["kept_animal"].all()
@@ -205,6 +201,6 @@ def test_write_failure_does_not_leave_a_partial_output_file(
     )
 
     with pytest.raises(OSError, match="disk full"):
-        invoke("filter", config)
+        filter_records(config)
 
     assert not (output_root / "Mus musculus" / "records.csv").exists()
