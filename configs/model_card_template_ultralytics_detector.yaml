@@ -1,0 +1,24 @@
+# Model card of an Ultralytics detector bundle (`smartrodent export-ultralytics`).
+# The exporter fills model, classes, validation, and provenance. Every other field is
+# authored: edit it for the model at hand.
+model:
+  name: null
+  version: null
+  base_model: null
+  task: null
+intended_use: >-
+  Detection of the classes listed below in camera-trap images.
+limitations: >-
+  Performance on other species, camera setups, and environments has not been established. Boxes scoring below the confidence threshold above are dropped inside the model, and overlapping boxes of a class (IoU above 0.5) are merged by its built-in NMS. The bundle stretches images to the input size, while training letterboxed them; the effect on accuracy has not been measured. Validation metrics describe only the split used during training, which also selected the checkpoint.
+out_of_scope:
+  - Objects that are not in the class list.
+  - Identifying or tracking individual animals.
+  - Safety or pest-control decisions without verification by a person.
+license: agpl-3.0
+classes: {}
+validation:
+  status: null
+  metrics: {}
+provenance:
+  checkpoint: null
+  checkpoint_sha256: null

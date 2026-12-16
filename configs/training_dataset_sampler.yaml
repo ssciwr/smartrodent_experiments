@@ -1,5 +1,5 @@
-# Train-only metadata oversampling, configured for scripts/sample_training_dataset.py.
-# Run scripts/split_dataset.py with configs/dataset_splitter.yaml first; sampling
+# Train-only metadata oversampling, configured for `smartrodent sample`.
+# Run `smartrodent split` with configs/dataset_splitter.yaml first; sampling
 # before splitting distorts evaluation.
 paths:
   # Must match dataset_splitter_output in configs/dataset_splitter.yaml. The
@@ -19,5 +19,5 @@ data:
     # Trusted Python callable in module:function form. It receives
     # (species, species_dataframe, all_species_dataframes) and returns a finite
     # multiplier >= 1.0; 1.0 is a strict no-op.
-    oversampling_rule: __main__:compute_oversampling
+    oversampling_rule: smartrodent.curation.oversampling:compute_oversampling
     rng_seed: 42
