@@ -1,4 +1,4 @@
-# Run: python scripts/filter_data_vlm.py configs/filter_data_vlm_config_animal.yaml
+# Run: smartrodent filter configs/filter_data_vlm_config_animal.yaml
 paths:
   input_root: datasets/inaturalist_srilanka
   output_root: datasets/stage1_filtered_animal_srilanka
