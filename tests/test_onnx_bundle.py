@@ -466,3 +466,32 @@ def test_a_transform_with_an_unreadable_parameter_is_rejected(
 
     with pytest.raises(OnnxBundleError, match="hidden"):
         _exporter(mlflow_store, tmp_path).export()
+
+
+def test_export_onnx_command_writes_the_bundle_its_configuration_describes(
+    tmp_path, mlflow_store
+):
+    from cli_test_support import invoke
+
+    _train(tmp_path, mlflow_store)
+    configuration = tmp_path / "export.yaml"
+    configuration.write_text(
+        yaml.safe_dump(
+            {
+                "tracking_uri": mlflow_store.configuration["tracking_uri"],
+                "registered_model_name": mlflow_store.registry_name,
+                "alias": mlflow_store.configuration["champion_alias"],
+                "output_directory": str(tmp_path / "scripted"),
+                "taxonomy": TAXONOMY,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = invoke("export-onnx", configuration)
+
+    assert result.exit_code == 0
+    assert (
+        _manifest(tmp_path / "scripted")["info"]["name"] == mlflow_store.registry_name
+    )
+    assert f"Bundle written: {tmp_path / 'scripted'}" in result.output
