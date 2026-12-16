@@ -9,9 +9,9 @@ mlflow: # optional; leave out to switch Ultralytics' MLflow integration off
   tune_experiment_name: smartrodent-yolo-detector-tuning
 train_kwargs: # YOLO.train; `project` and `optimizer` are required
   epochs: 30
-  imgsz: 640
-  batch: 24
-  nbs: 24 # equal to batch: no gradient accumulation, weight_decay applied as given
+  imgsz: 1280
+  batch: 12
+  nbs: 12 # equal to batch: no gradient accumulation, weight_decay applied as given
   device: 0
   workers: 20
   seed: 42
@@ -34,12 +34,13 @@ train_kwargs: # YOLO.train; `project` and `optimizer` are required
   fliplr: 0.2
   flipud: 0.0
   # Searched by tune_kwargs.space; these are the values of the first tuning iteration.
-  degrees: 15.0
-  perspective: 0.0002
-  scale: 0.4
-  hsv_h: 0.025
-  hsv_s: 0.25
-  hsv_v: 0.25
+  # Nano has little capacity, so the magnitudes are about a third lower than for the XL run.
+  degrees: 10.0
+  perspective: 0.0001
+  scale: 0.3
+  hsv_h: 0.015
+  hsv_s: 0.15
+  hsv_v: 0.15
 export_kwargs: # YOLO.export; `format` is required
   format: onnx
 tune_kwargs: # YOLO.tune; unlisted arguments keep their train_kwargs value
@@ -47,8 +48,6 @@ tune_kwargs: # YOLO.tune; unlisted arguments keep their train_kwargs value
   # Only real overrides of train_kwargs belong here (repeating a train value is an error).
   project: projects/smartrodent_experiments/tuning/yolo_detect # relative to the working directory (repo root under DVC); also the DVC output
   name: full_data_detector_xl_augmentation_tuning
-  epochs: 30
-  patience: 10
   save: false
   # Search space: each key is [min, max] (an optional third value is the mutation gain).
   # Augmentation magnitudes only, as in the SupCon study; anything else stays fixed.

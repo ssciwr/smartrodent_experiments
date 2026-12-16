@@ -1,0 +1,12 @@
+# Export the 26-class Sri Lanka YOLO26n detector as a sentinel-rat-ml-pipeline ONNX bundle.
+# Run after training has finished (best.pt exists):
+#   smartrodent export-ultralytics configs/export_ultralytics_bundle_detector_n.yaml
+checkpoint: projects/smartrodent_experiments/training/yolo_detect/full_data_detector_n_supcon_equivalent/weights/best.pt
+model_card_template: configs/model_card_template_ultralytics_detector.yaml
+output_directory: bundles/rodent-detector-yolo-n-640   # new or empty
+# Minimum score the detector's built-in NMS keeps; recorded in the card and the ONNX metadata.
+confidence: 0.001
+info:
+  name: rodent-detector-yolo-n-640
+  version: "0.1"
+  description: YOLO26n detector for 26 Sri Lanka camera-trap classes (rodents, snakes, birds, other animals), trained at 640 px.
