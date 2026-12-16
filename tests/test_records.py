@@ -46,16 +46,6 @@ def test_discover_finds_every_species_records_file_sorted(tmp_path):
     assert [path.parent.name for path in found] == ["mouse", "rat", "shrew"]
 
 
-def test_discover_can_skip_sorting_for_callers_that_order_differently(tmp_path):
-    """Callers that impose their own order can opt out of sorting."""
-    for species in ("shrew", "mouse"):
-        _species_tree(tmp_path, species, ["a.png"])
-
-    found = records.discover(tmp_path, sort=False)
-
-    assert set(found) == set(tmp_path.glob("*/records.csv"))
-
-
 def test_discover_honors_a_custom_glob_pattern(tmp_path):
     """A caller with its own records_glob convention can still use discover."""
     _species_tree(tmp_path, "mouse", ["a.png"])

@@ -140,10 +140,13 @@ def downsample_(config: Path) -> None:
     document = yaml.safe_load(config.read_text())
     configuration = DownsamplingConfiguration.from_mapping(document)
 
+    # The config is copied only after a successful run, so a rejected input
+    # leaves no output directory behind.
+    counts = downsample(configuration)
     configuration.output_directory.mkdir(parents=True, exist_ok=True)
     shutil.copy2(config, configuration.output_directory / config.name)
 
-    for species, (kept, original) in downsample(configuration).items():
+    for species, (kept, original) in counts.items():
         click.echo(f"{species}: kept {kept} of {original}")
 
 
