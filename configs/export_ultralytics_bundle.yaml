@@ -1,0 +1,33 @@
+# Export the 20-class Ultralytics classifier as a sentinel-rat-ml-pipeline ONNX bundle.
+# A detector takes the same keys without `taxonomy`, plus `confidence`: the minimum
+# score its built-in NMS keeps (e.g. 0.001), recorded in the card and the ONNX metadata.
+checkpoint: runs_old/yolo_classify_reduced/full_data_classifier_m_224/weights/best.pt
+model_card_template: configs/model_card_template_ultralytics_classifier.yaml
+output_directory: bundles/rodent-classifier-yolo-m-224   # new or empty
+info:
+  name: rodent-classifier-yolo-m-224
+  version: "0.1"
+  description: YOLO26m-cls animal crop classifier with 20 classes.
+# One entry per model label. The exporter requires the labels to match the
+# model's labels exactly. Keys are Taxon fields.
+taxonomy:
+  Ardea cinerea: {kingdom: Animalia, phylum: Chordata, class_name: Aves, order: Pelecaniformes, family: Ardeidae, genus: Ardea, species: cinerea, common_name: grey heron}
+  Bungarus caeruleus: {kingdom: Animalia, phylum: Chordata, class_name: Reptilia, order: Squamata, family: Elapidae, genus: Bungarus, species: caeruleus, common_name: common krait}
+  Canis familiaris: {kingdom: Animalia, phylum: Chordata, class_name: Mammalia, order: Carnivora, family: Canidae, genus: Canis, species: familiaris, common_name: domestic dog}
+  Car: {common_name: car}
+  Centropus sinensis: {kingdom: Animalia, phylum: Chordata, class_name: Aves, order: Cuculiformes, family: Cuculidae, genus: Centropus, species: sinensis, common_name: greater coucal}
+  Ciconia ciconia: {kingdom: Animalia, phylum: Chordata, class_name: Aves, order: Ciconiiformes, family: Ciconiidae, genus: Ciconia, species: ciconia, common_name: white stork}
+  Coelognathus helena: {kingdom: Animalia, phylum: Chordata, class_name: Reptilia, order: Squamata, family: Colubridae, genus: Coelognathus, species: helena, common_name: common trinket snake}
+  Daboia russelii: {kingdom: Animalia, phylum: Chordata, class_name: Reptilia, order: Squamata, family: Viperidae, genus: Daboia, species: russelii, common_name: Russell's viper}
+  Felis catus: {kingdom: Animalia, phylum: Chordata, class_name: Mammalia, order: Carnivora, family: Felidae, genus: Felis, species: catus, common_name: domestic cat}
+  Mus musculus: {kingdom: Animalia, phylum: Chordata, class_name: Mammalia, order: Rodentia, family: Muridae, genus: Mus, species: musculus, common_name: house mouse}
+  Naja naja: {kingdom: Animalia, phylum: Chordata, class_name: Reptilia, order: Squamata, family: Elapidae, genus: Naja, species: naja, common_name: Indian cobra}
+  Natrix helvetica: {kingdom: Animalia, phylum: Chordata, class_name: Reptilia, order: Squamata, family: Colubridae, genus: Natrix, species: helvetica, common_name: barred grass snake}
+  Natrix natrix: {kingdom: Animalia, phylum: Chordata, class_name: Reptilia, order: Squamata, family: Colubridae, genus: Natrix, species: natrix, common_name: grass snake}
+  Pavo cristatus: {kingdom: Animalia, phylum: Chordata, class_name: Aves, order: Galliformes, family: Phasianidae, genus: Pavo, species: cristatus, common_name: Indian peafowl}
+  Ptyas mucosa: {kingdom: Animalia, phylum: Chordata, class_name: Reptilia, order: Squamata, family: Colubridae, genus: Ptyas, species: mucosa, common_name: oriental rat snake}
+  Rattus norvegicus: {kingdom: Animalia, phylum: Chordata, class_name: Mammalia, order: Rodentia, family: Muridae, genus: Rattus, species: norvegicus, common_name: brown rat}
+  Rattus rattus: {kingdom: Animalia, phylum: Chordata, class_name: Mammalia, order: Rodentia, family: Muridae, genus: Rattus, species: rattus, common_name: black rat}
+  Varanus bengalensis: {kingdom: Animalia, phylum: Chordata, class_name: Reptilia, order: Squamata, family: Varanidae, genus: Varanus, species: bengalensis, common_name: Bengal monitor}
+  Vipera berus: {kingdom: Animalia, phylum: Chordata, class_name: Reptilia, order: Squamata, family: Viperidae, genus: Vipera, species: berus, common_name: common European adder}
+  Vulpes vulpes: {kingdom: Animalia, phylum: Chordata, class_name: Mammalia, order: Carnivora, family: Canidae, genus: Vulpes, species: vulpes, common_name: red fox}

@@ -1,11 +1,25 @@
-
 repos:
   - repo: https://github.com/kynan/nbstripout
     rev: 0.7.1
     hooks:
       - id: nbstripout
         files: ".ipynb"
-  - repo: https://github.com/psf/black
-    rev: 24.2.0
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    # Ruff version.
+    rev: v0.17.6
     hooks:
-    - id: black
+      # Run the linter.
+      - id: ruff-check
+        args: [--fix]
+      # Run the formatter.
+      - id: ruff-format
+  - repo: local
+    hooks:
+      # import-linter needs the project's own dependencies to build the import
+      # graph, so it runs against the activated venv rather than an isolated one.
+      - id: lint-imports
+        name: lint-imports (stem layering contracts)
+        entry: lint-imports
+        language: system
+        pass_filenames: false
+        files: ^(src/smartrodent/|pyproject\.toml$)
