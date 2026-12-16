@@ -154,3 +154,147 @@ def create_dataset(config: Path) -> None:
     from smartrodent.cropping.configuration import DatasetCreationPlan
 
     DatasetCreationPlan.from_yaml(config).create()
+
+
+@cli.command("train-supcon")
+@CONFIG
+def train_supcon(config: Path) -> None:
+    """Run standalone multiview SupCon training, or an Optuna study."""
+    import torch
+
+    from smartrodent.core.logging_setup import log_training_run
+    from smartrodent.training.lightning.supcon_training import SupConExperiment
+    from smartrodent.training.pipelines.pipelines import run_stage_from_yaml
+    from smartrodent.training.study.study import StudyResult
+
+    torch.set_float32_matmul_precision("high")
+    result = run_stage_from_yaml(
+        SupConExperiment, config, on_configured=log_training_run
+    )
+    if isinstance(result, StudyResult):
+        for trial in result.results:
+            click.echo(f"Final checkpoint: {trial.last_checkpoint}")
+        click.echo(f"Selected checkpoint: {result.selected.best_checkpoint}")
+    else:
+        click.echo(f"Final checkpoint: {result.last_checkpoint}")
+
+
+@cli.command("train-classifier")
+@CONFIG
+def train_classifier(config: Path) -> None:
+    """Run a Lightning classifier run or Optuna study; report checkpoints."""
+    import torch
+
+    from smartrodent.core.logging_setup import log_training_run
+    from smartrodent.training.lightning.classifier_training import (
+        ClassifierExperiment,
+    )
+    from smartrodent.training.pipelines.pipelines import run_stage_from_yaml
+    from smartrodent.training.study.study import StudyResult
+
+    torch.set_float32_matmul_precision("high")
+    result = run_stage_from_yaml(
+        ClassifierExperiment, config, on_configured=log_training_run
+    )
+    if isinstance(result, StudyResult):
+        for classifier in result.results:
+            click.echo(f"Final checkpoint: {classifier.last_checkpoint}")
+        click.echo(f"Selected classifier checkpoint: {result.selected.best_checkpoint}")
+    else:
+        click.echo(f"Final checkpoint: {result.last_checkpoint}")
+
+
+@cli.command("train-two-stage")
+@CONFIG
+def train_two_stage(config: Path) -> None:
+    """Run the SupCon stage, select its best encoder, and train the classifier stage."""
+    import torch
+
+    from smartrodent.core.logging_setup import log_training_run
+    from smartrodent.training.pipelines.configuration import TwoStageConfiguration
+    from smartrodent.training.pipelines.pipelines import run_two_stage
+
+    torch.set_float32_matmul_precision("high")
+    configuration = TwoStageConfiguration.from_yaml(config)
+    log_training_run(configuration.output_directory, configuration.logging)
+    result = run_two_stage(configuration)
+    for classifier in result.classifier_results:
+        click.echo(f"Final classifier checkpoint: {classifier.last_checkpoint}")
+    click.echo(
+        f"Selected classifier checkpoint: {result.selected_classifier.best_checkpoint}"
+    )
+
+
+@cli.command("train-yolo")
+@CONFIG
+def train_yolo(config: Path) -> None:
+    """Train a model and export it using the supplied configuration."""
+    from smartrodent.core.config.output_checks import snapshot_config
+    from smartrodent.training.ultralytics.yolo_training import UltralyticsTrainer
+
+    trainer = UltralyticsTrainer.from_yaml(config)
+    trainer.train_project.mkdir(parents=True, exist_ok=True)
+    snapshot_config(config, trainer.train_project)
+    trainer.train()
+    click.echo(f"model exported to: {trainer.export()}")
+
+
+@cli.command("tune-yolo")
+@CONFIG
+def tune_yolo(config: Path) -> None:
+    """Run Ultralytics' hyperparameter tuner using the supplied configuration.
+
+    Nothing is exported: the tuner does not load its best weights into the model, so
+    the best weights and ``best_hyperparameters.yaml`` stay in the tuner's output
+    directory, ``<tune project>/<name>`` (``tune`` when no name is configured),
+    numbered on reruns.
+    """
+    from smartrodent.core.config.output_checks import snapshot_config
+    from smartrodent.training.ultralytics.yolo_training import UltralyticsTrainer
+
+    trainer = UltralyticsTrainer.from_yaml(config)
+    trainer.tune_project.mkdir(parents=True, exist_ok=True)
+    snapshot_config(config, trainer.tune_project)
+    click.echo(
+        f"tuning project: {trainer.tune()} (results in <name or tune>[N]/ inside)"
+    )
+
+
+@cli.command("export-onnx")
+@CONFIG
+def export_onnx(config: Path) -> None:
+    """Write the ONNX bundle described by the configuration and print its directory."""
+    from dataclasses import asdict
+
+    import yaml
+
+    from smartrodent.bundle.configuration import OnnxBundleConfiguration
+    from smartrodent.bundle.onnx_bundle import OnnxBundleExporter
+
+    configuration = OnnxBundleConfiguration.from_mapping(
+        yaml.safe_load(config.read_text(encoding="utf-8"))
+    )
+    bundle = OnnxBundleExporter(**asdict(configuration)).export()
+    click.echo(f"Bundle written: {bundle}")
+
+
+@cli.command("export-ultralytics")
+@CONFIG
+def export_ultralytics(config: Path) -> None:
+    """Write the Ultralytics bundle described by the configuration and print its directory."""
+    from dataclasses import asdict
+
+    import yaml
+
+    from smartrodent.bundle.configuration import UltralyticsBundleConfiguration
+    from smartrodent.bundle.ultralytics_bundle import UltralyticsBundleExporter
+
+    configuration = UltralyticsBundleConfiguration.from_mapping(
+        yaml.safe_load(config.read_text(encoding="utf-8"))
+    )
+    bundle = UltralyticsBundleExporter(**asdict(configuration)).export()
+    click.echo(f"Bundle written: {bundle}")
+
+
+if __name__ == "__main__":
+    cli()

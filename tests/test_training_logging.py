@@ -3,13 +3,17 @@
 import hashlib
 import json
 import logging
+import os
 import string
+import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
 import optuna
 import pytest
+import yaml
 from classifier_task_test_support import pipeline_document
 from hypothesis import given, settings
 from hypothesis import strategies as st
@@ -206,6 +210,25 @@ def test_failing_trial_logs_its_error_and_the_exception_propagates(tmp_path):
     assert "trial 1/3" in failures[0] and "boom in trial" in failures[0]
 
 
+def _run_command(command: str, document: dict, tmp_path: Path):
+    """Run a training CLI command on a document and return the finished process."""
+    path = tmp_path / f"{command}.yaml"
+    path.write_text(yaml.safe_dump(document))
+    return subprocess.run(
+        [sys.executable, "-m", "smartrodent.cli", command, str(path)],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env={
+            **os.environ,
+            "OMP_NUM_THREADS": "2",
+            "MKL_NUM_THREADS": "2",
+            "PYTHONPATH": str(Path(__file__).parent),
+        },
+    )
+
+
 def test_run_stage_logs_a_study_at_its_own_root_not_a_trial_directory(tmp_path):
     """``on_configured`` sees the study's own root, not its reference candidate's trial directory.
 
@@ -251,3 +274,19 @@ def test_run_stage_rejects_a_single_run_document_without_an_output_directory(tmp
 
     with pytest.raises(ValueError, match="output_directory"):
         run_stage(SupConExperiment, document)
+
+
+def test_two_stage_command_writes_the_log_file_and_filters_only_the_console(tmp_path):
+    """The command sets logging up from the configuration; the file keeps everything."""
+    document = pipeline_document(tmp_path, logging={"suppress": ["Stage 1/2"]})
+    result = _run_command("train-two-stage", document, tmp_path)
+
+    log_file = Path(document["output_directory"]) / "training.log"
+    text = log_file.read_text()
+    assert "Stage 1/2: SupCon" in text and "Stage 2/2: classifier" in text
+    assert "Stage 1/2" not in result.stderr
+    assert "Stage 2/2: classifier" in result.stderr
+    assert (
+        f"Suppressing 1 console message pattern(s); full output in {log_file}"
+        in result.stderr
+    )

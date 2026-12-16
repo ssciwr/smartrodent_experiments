@@ -338,3 +338,29 @@ def test_a_non_empty_output_directory_is_left_alone(classifier, tmp_path):
         _exporter(classifier, tmp_path).export()
 
     assert _snapshot(target) == {Path("keep.txt"): b"x"}
+
+
+def test_export_ultralytics_command_writes_the_bundle_its_configuration_describes(
+    classifier, tmp_path
+):
+    from cli_test_support import invoke
+
+    configuration = tmp_path / "export.yaml"
+    configuration.write_text(
+        yaml.safe_dump(
+            {
+                "checkpoint": str(classifier),
+                "model_card_template": str(_template(tmp_path)),
+                "output_directory": str(tmp_path / "scripted"),
+                "info": INFO,
+                "taxonomy": TAXONOMY,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = invoke("export-ultralytics", configuration)
+
+    assert result.exit_code == 0
+    assert _manifest(tmp_path / "scripted")["info"] == INFO
+    assert f"Bundle written: {tmp_path / 'scripted'}" in result.output
